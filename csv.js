@@ -82,14 +82,72 @@
     return new Date(Date.UTC(+year, +month - 1, +day)).toISOString().slice(0, 10) === result ? result : '';
   }
 
-  function parse(text, { includeEmail = false } = {}) {
+  function inspect(text) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Choose a nonempty CSV file.');
+    if (text.includes('\0')) throw new Error('Choose a UTF-8 CSV file.');
+    let headers = null;
+    const sampleRows = [];
+    let totalRows = 0;
+    let preamble = false;
+    for (const row of records(text.replace(/^\uFEFF/, ''))) {
+      if (row.every(cell => !cell.trim())) {
+        preamble = false;
+        continue;
+      }
+      if (!headers) {
+        if (row.length === 1 && /^notes:$/i.test(row[0].trim())) {
+          preamble = true;
+          continue;
+        }
+        if (preamble && row.length === 1) continue;
+        headers = row.map((cell, i) => cell.trim() || 'Column ' + (i + 1));
+        continue;
+      }
+      totalRows++;
+      if (sampleRows.length < 5) sampleRows.push(row);
+    }
+    if (!headers) throw new Error('No header row found in CSV.');
+    const autoMap = header(headers) || {
+      first: -1, last: -1, full: -1, company: -1, title: -1, email: -1, profile: -1, date: -1
+    };
+    return { headers, sampleRows, autoMap, totalRows };
+  }
+
+  function validMap(map) {
+    if (!map || typeof map !== 'object') return null;
+    const cols = {};
+    for (const key of Object.keys(aliases)) {
+      const idx = map[key];
+      cols[key] = Number.isInteger(idx) && idx >= 0 ? idx : -1;
+    }
+    if (cols.first < 0 && cols.last < 0 && cols.full < 0) return null;
+    if (cols.company < 0 && cols.title < 0 && cols.profile < 0 && cols.date < 0 && cols.email < 0) return null;
+    return cols;
+  }
+
+  function parse(text, { includeEmail = false, columnMap = null } = {}) {
     if (typeof text !== 'string' || !text.trim()) throw new Error('Choose a nonempty Connections.csv file.');
     if (text.includes('\0')) throw new Error('Choose a UTF-8 CSV file extracted from your LinkedIn archive.');
+    const customCols = validMap(columnMap);
+    if (columnMap && !customCols) throw new Error('Map a name column and at least one detail column (company, title, URL, date, or email).');
     const result = [];
-    let cols;
+    let cols, preamble = false;
     for (const row of records(text.replace(/^\uFEFF/, ''))) {
       if (!cols) {
-        cols = header(row);
+        if (customCols) {
+          if (row.every(cell => !cell.trim())) {
+            preamble = false;
+            continue;
+          }
+          if (row.length === 1 && /^notes:$/i.test(row[0].trim())) {
+            preamble = true;
+            continue;
+          }
+          if (preamble && row.length === 1) continue;
+          cols = customCols;
+        } else {
+          cols = header(row);
+        }
         continue;
       }
       if (row.every(cell => !cell.trim())) continue;
@@ -121,7 +179,7 @@
     return rows.map(row => row.map(encodeCell).join(',')).join('\r\n');
   }
 
-  const api = { parse, stringify };
+  const api = { parse, stringify, inspect };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.NetworkCSV = api;
 })();

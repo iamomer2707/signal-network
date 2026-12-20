@@ -61,3 +61,11 @@ test('loads in a browser-like script context', () => {
   }
   assert.equal(sandbox.ContactCards.parse(contacts)[0][1], 'Orbit, Inc.');
 });
+
+test('supports middot and pipe company separators in pasted cards', () => {
+  const paste = 'Maya Chen\nPrincipal Engineer · Meridian AI\nhttps://www.linkedin.com/in/maya-chen\n\nLeo Vance\nDesigner | Forma Studio';
+  assert.deepEqual(parse(paste).map(r => r.slice(0, 3)), [
+    ['Maya Chen', 'Meridian AI', 'Principal Engineer'],
+    ['Leo Vance', 'Forma Studio', 'Designer']
+  ]);
+});

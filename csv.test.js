@@ -112,3 +112,21 @@ test('normalizes registered trademark characters in valid profile paths', () => 
     assert.equal(info[0][4], 'https://www.linkedin.com/in/sample%C2%AE');
   }
 });
+
+test('inspects headers and parses custom column mappings safely', () => {
+  const { inspect } = require('./csv.js');
+  const raw = '\uFEFFNotes:\n"Exported custom sheet"\n\nMember,Org,Role,Added,Link,Mail\nAri Lane,Orbit Labs,ML Lead,2026-06-15,https://www.linkedin.com/in/ari-lane,ari@example.invalid';
+  const info = inspect(raw);
+  assert.deepEqual(info.headers, ['Member', 'Org', 'Role', 'Added', 'Link', 'Mail']);
+  assert.equal(info.totalRows, 1);
+  assert.equal(info.autoMap.full, -1);
+  assert.throws(() => parse(raw), /headers/);
+  const mapped = parse(raw, {
+    includeEmail: true,
+    columnMap: { full: 0, company: 1, title: 2, date: 3, profile: 4, email: 5 }
+  });
+  assert.deepEqual(mapped, [
+    ['Ari Lane', 'Orbit Labs', 'ML Lead', '2026-06-15', 'https://www.linkedin.com/in/ari-lane', 0, [], 'ari@example.invalid']
+  ]);
+  assert.throws(() => parse(raw, { columnMap: { full: 0 } }), /detail column/i);
+});

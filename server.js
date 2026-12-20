@@ -13,7 +13,8 @@ const SCOPES = new Map([['connections', 'r_1st_connections'], ['profile', 'openi
 const ASSETS = new Map([
   ['/', 'index.html'], ['/index.html', 'index.html'], ['/style.css', 'style.css'],
   ['/app.js', 'app.js'], ['/csv.js', 'csv.js'], ['/demo.js', 'demo.js'], ['/archive.js', 'archive.js'],
-  ['/contacts.js', 'contacts.js'], ['/privacy.html', 'privacy.html']
+  ['/contacts.js', 'contacts.js'], ['/network.js', 'network.js'], ['/visual.js', 'visual.js'],
+  ['/privacy.html', 'privacy.html']
 ]);
 const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const nonce = () => randomBytes(32).toString('base64url');

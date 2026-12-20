@@ -91,11 +91,13 @@ test('host, origin, fetch metadata, and method checks guard local routes', async
 test('only allowlisted assets are served and symlinks are rejected', async t => {
   const root = mkdtempSync(join(tmpdir(), 'signal-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const name of ['index.html', 'privacy.html', 'archive.js', 'contacts.js', 'private.csv']) writeFileSync(join(root, name), name);
+  for (const name of ['index.html', 'privacy.html', 'archive.js', 'contacts.js', 'network.js', 'visual.js', 'private.csv']) writeFileSync(join(root, name), name);
   const { request } = fixture({ root });
   assert.equal((await request('/?linked=1', '', { 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site' })).body, 'index.html');
   assert.equal((await request('/archive.js?v=1')).body, 'archive.js');
   assert.equal((await request('/contacts.js')).body, 'contacts.js');
+  assert.equal((await request('/network.js')).body, 'network.js');
+  assert.equal((await request('/visual.js')).body, 'visual.js');
   assert.equal((await request('/privacy.html', '', { 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site' })).body, 'privacy.html');
   for (const path of ['/private.csv', '/server.js', '/private.csv/../index.html', '/%2e%2e/index.html', '//remote.invalid/', '/.env']) {
     assert.equal((await request(path)).status, 404);

@@ -120,9 +120,13 @@
       if (card.date && card.name && !hasButtons) finish();
       if (!card.name) card.name = line;
       else if (!card.title && line !== card.name) {
-        const parts = line.split(/\s+(?:at|@)\s+/i);
-        card.title = parts.shift();
-        if (parts.length) card.company = parts.join(' at ');
+        const match = /^(.+?)\s+(?:at|@|[·•|])\s+(.+)$/i.exec(line);
+        if (match) {
+          card.title = match[1].trim();
+          card.company = match[2].trim();
+        } else {
+          card.title = line;
+        }
       }
     }
     finish();

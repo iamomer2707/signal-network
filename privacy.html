@@ -1,17 +1,15 @@
 <!doctype html><html lang="en"><head><title>Privacy · Signal Network</title><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css"></head>
 <body><main class="wrap" style="max-width:780px"><a class="brand" href="./">← SIGNAL</a><br><article class="panel stack">
 <h1>Privacy and data use</h1>
-<p>Signal Network is an independent project. You can explore the synthetic demo without signing in. On this static site, the app parses files on your device. It does not send your imported contacts or archive to the publisher.</p>
+<p>Signal Network is an independent, local-first dashboard. You can explore the synthetic demo without signing in. On the static site, all parsing—including LinkedIn ZIP archives, CSV column mapping, vCards, calendar (.ics) invites, pasted updates, and optional local folder scans—runs strictly on your device with zero uploads to the publisher.</p>
 <h2>Your records</h2>
-<p>The directory reads names, job titles, companies, connection dates, LinkedIn profile links and matched message counts. Email import requires an explicit choice. The archive viewer can display sensitive fields, including message contents, only after you choose a file and sheet. Closing it releases the viewer’s references to the raw data.</p>
-<h2>Storage</h2>
-<p>Changes to your directory and outreach are session-only unless you choose Remember on this device. Saved records, reviews and activity are unencrypted browser data. Avoid shared devices. Other pages on the same web origin may access that storage. Keep downloads and backups private.</p>
-<p>Data controls lets you remove the saved copy or reset the workspace. Feedback lets you delete local reviews and clear activity. Clear site data to remove all browser storage. Remove downloaded files separately.</p>
-<h2>Optional activity and feedback</h2>
-<p>Interaction logging starts off. Enabling it keeps the latest 500 timestamps and action labels locally, without names or search queries. Saving a rating or review keeps it on this device. Submitting a GitHub issue is a separate, public action. Never include someone’s contact information.</p>
-<h2>Hosting and links</h2>
-<p>GitHub Pages serves the static files and may log request metadata, including IP addresses. External links open other sites with their own policies. See <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub privacy</a>.</p>
-<h2>Optional connector</h2>
-<p>GitHub Pages does not host an OAuth backend. Separately configured deployments may let you authorize a LinkedIn profile or approved connection names. The server holds temporary session information in memory. Disconnect clears the session. Revoke permissions from LinkedIn to remove app access.</p>
-<p>Questions about this project can be posted in the <a href="https://github.com/iamomer2707/signal-network/issues">public issue tracker</a>. Leave out personal information.</p>
+<p>The directory reads names, job titles, companies, connection dates, LinkedIn profile links, and matched message counts. Email import requires an explicit opt-in checkbox. The archive explorer displays raw CSV sheets only while open in memory; closing it drops references to raw rows.</p>
+<h2>Storage, encrypted vaults, and local folders</h2>
+<p>Workspace edits are session-only unless you choose Remember on this device. Browser local storage and standard JSON backups are unencrypted—avoid shared devices and never publish backups. For sensitive backups, use the built-in Encrypted Vault export (<code>.signal-enc.json</code>), which encrypts data client-side via Web Crypto PBKDF2-SHA256 and AES-GCM with your passphrase.</p>
+<p>If your browser supports local folder scanning, granting read access to a chosen folder inspects only supported contact files locally and stores SHA-256 file fingerprints so repeated rescans skip unchanged files. No files are modified or uploaded.</p>
+<h2>Optional activity, alerts, and feedback</h2>
+<p>Interaction logging starts off. Enabling it keeps the latest 500 timestamped action labels locally without names, emails, or search queries. Optional browser due-reminder alerts display only an aggregate count (never contact names or notes). Local reviews stay on this device, and the Feedback diagnostic exporter strips all contact records and identifiers before previewing.</p>
+<h2>Hosting and optional connector</h2>
+<p>GitHub Pages serves static files and may log standard HTTP request metadata (see <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub privacy</a>). GitHub Pages has no OAuth backend; optional server deployments (<a href="https://github.com/iamomer2707/signal-network/blob/main/CONNECT.md">CONNECT.md</a>) keep temporary tokens strictly in server memory.</p>
+<p>Questions or public feedback can be posted in the <a href="https://github.com/iamomer2707/signal-network/issues">public issue tracker</a>. Never include personal information.</p>
 </article></main></body></html>
