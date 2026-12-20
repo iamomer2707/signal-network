@@ -8,14 +8,14 @@ Explore a LinkedIn export, preserve contact details when a newer export has fewe
 
 ## Key features
 
-- **Interactive Network Constellation**: Switch between **Clusters**, **Companies**, and **Outreach** radar modes on an interactive canvas with live hover telemetry and motion pause/play controls.
-- **Command Palette (`⌘K` / `Ctrl+K`) & Fast Search (`/`)**: Jump across views, run actions, switch HUD spectrum themes (`Arc Cyan`, `Ultraviolet`, `Solar Amber`), or find contacts instantly.
+- **Interactive Network Constellation**: Switch between **Clusters**, **Companies**, and **Outreach** radar modes on an interactive canvas with scroll-wheel zoom, drag-to-pan, live spotlight node filtering, hover telemetry, and motion pause/play controls.
+- **Command Palette (`⌘K` / `Ctrl+K`) & Keyboard Navigation (`?`)**: Jump across views, run actions, switch HUD spectrum themes (`Arc Cyan`, `Ultraviolet`, `Solar Amber`), navigate rows with `J`/`K`, toggle VIP stars (`S`), log outreach (`O`), or open Contact Inspector (`Enter`).
 - **Smart Local Intake & Column Mapping**: Drag-and-drop LinkedIn `.zip` archives, `.csv` exports (with an interactive column mapper for custom spreadsheets), `.vcf` vCards, `.ics` calendar invites, multi-file batches, pasted contact blocks, or scan a dedicated local folder incrementally via SHA-256 fingerprints (`showDirectoryPicker` in supported browsers).
-- **Non-Destructive Merge & Role History**: Matching LinkedIn URLs fill empty fields without overwriting existing titles, companies, notes, or reminders; approved profile updates preserve prior titles/companies in a per-contact timeline.
-- **People Directory & Signal Scoring**: Compute local relationship signal scores (0–100), pin VIP contacts, attach custom tags and private notes, and run bulk actions (`Add tag`, `Queue to Outreach`, `Export selected CSV`).
-- **Outreach Kanban & Triage**: Manage follow-ups across a drag-and-drop or table pipeline (`Saved`, `Invitation sent`, `Sent`, `Replied`, `Meeting`, `Closed`), surface due/overdue alerts, copy offline message draft templates, and dispatch privacy-safe browser reminder notifications with zero contact PII.
-- **Network Insights & Duplicate Radar**: Audit profile completeness, connection velocity by quarter, organization concentration, message momentum, and candidate duplicate records.
-- **Encrypted Vault Backups (`.signal-enc.json`)**: Export and restore client-side passphrase-encrypted backups using Web Crypto (`PBKDF2-SHA256` + `AES-GCM`).
+- **Non-Destructive Merge, Role History & Snapshot Diffs**: Matching LinkedIn URLs fill empty fields without overwriting existing titles, companies, notes, or reminders; approved profile updates preserve prior titles/companies in a per-contact timeline and generate snapshot diffs between imports.
+- **People Directory, Signal Scoring & Meeting Briefs**: Compute local relationship signal scores (0–100), pin VIP contacts, attach custom tags and private notes, generate printable/Markdown pre-call Meeting Briefs, and run bulk actions (`Add tag`, `Queue to Outreach`, `Export selected CSV`).
+- **Outreach Kanban, Touchpoint Logs & Weekly Goal**: Manage follow-ups across a drag-and-drop or table pipeline (`Saved`, `Invitation sent`, `Sent`, `Replied`, `Meeting`, `Closed`), track recurring cadences (`14d`–`90d`), log chronological touchpoints, monitor a weekly outreach goal ring, copy offline message draft templates, and dispatch zero-PII reminder alerts.
+- **Network Insights, Fading Ties & Warm Bridges**: Audit profile completeness, quarterly connection velocity, organization concentration, fading warm ties (multi-message contacts inactive 180+ days via message date bounds), warm intro bridges (current & alumni), and candidate duplicate records.
+- **Passphrase-Locked IndexedDB & Offline PWA**: Save large workspaces directly in IndexedDB (unencrypted or locked client-side with `PBKDF2-SHA256` + `AES-GCM`), export `.signal-enc.json` vaults, and install offline via the built-in Web App Manifest & Service Worker.
 
 ## Start with your own network
 

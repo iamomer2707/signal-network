@@ -15,15 +15,18 @@ function sampleNetwork(){
     const n=(i*113)%768;
     const name=first[n%32]+' '+last[Math.floor(n/32)];
     const msgs=rand()<.23?Math.ceil(rand()*14):0;
-    const meta={tags:[],note:'',history:[],starred:i<6||msgs>=11,source:'Demo'};
+    const connDate=date(-Math.round(520*rand()**1.3));
+    const lastMsg=msgs?date(-Math.round(35 + rand()*360)):'';
+    const meta={tags:[],note:'',history:[],starred:i<6||msgs>=11,source:'Demo',firstMsgAt:msgs?connDate:'',lastMsgAt:lastMsg};
     if(i%17===0)meta.tags.push(sampleTags[i%sampleTags.length]);
     if(i<8)meta.note='Synthetic sample contact for offline exploration.';
-    const row=[name,companies[Math.floor(rand()**1.55*companies.length)],jobs[Math.floor(rand()*jobs.length)],date(-Math.round(520*rand()**1.3)),'',msgs,[],'',meta];
+    const row=[name,companies[Math.floor(rand()**1.55*companies.length)],jobs[Math.floor(rand()*jobs.length)],connDate,'',msgs,[],'',meta];
     people.push(row);
     if(i<12){
       const st=stageSeq[i];
       const off=dueOffsets[i];
-      contacts.push({name,company:row[1],title:row[2],status:st,date:date(-i-1),due:off===''?'':date(off),note:'Example only · never synced',fee:i%5===2?'No upfront fee confirmed':'Unknown'});
+      const tp=[{at:date(-i-1),kind:'Initial note',note:'Synthetic outreach touchpoint'}];
+      contacts.push({name,company:row[1],title:row[2],status:st,date:date(-i-1),due:off===''?'':date(off),note:'Example only · never synced',fee:i%5===2?'No upfront fee confirmed':'Unknown',cadenceDays:i%3===0?30:0,touchpoints:tp});
     }
   }
   return {rows:people,contacts,categories:[],insights:[],mode:'Demo',date:date(0)};

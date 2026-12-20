@@ -28,7 +28,9 @@
         source: String(h?.source || '')
       })) : [],
       starred: raw.starred === true,
-      source: typeof raw.source === 'string' ? raw.source.slice(0, 60) : ''
+      source: typeof raw.source === 'string' ? raw.source.slice(0, 60) : '',
+      firstMsgAt: /^\d{4}-\d{2}-\d{2}$/.test(raw.firstMsgAt || '') ? raw.firstMsgAt : '',
+      lastMsgAt: /^\d{4}-\d{2}-\d{2}$/.test(raw.lastMsgAt || '') ? raw.lastMsgAt : ''
     };
     return r[8];
   }
@@ -81,21 +83,30 @@
     });
     const urls = new Map();
     const names = new Map();
+    const anonStubs = new Map();
     const pendingMatches = [];
     const filled = [0, 0, 0, 0, 0, 0, 0, 0];
     const conflicts = [];
     const fieldNames = { 1: 'Company', 2: 'Position', 7: 'Email' };
     let added = 0, matched = 0;
 
+    function anonKey(r) {
+      return (r[3] || '') + '|' + norm(r[1]) + '|' + norm(r[2]);
+    }
     function index(r, i) {
       if (r[4]) urls.set(cleanUrl(r[4]), i);
       if (r[0]) {
         const n = norm(r[0]);
         if (!names.has(n)) names.set(n, []);
         names.get(n).push(i);
+      } else if (!r[4]) {
+        const ak = anonKey(r);
+        if (!anonStubs.has(ak)) anonStubs.set(ak, []);
+        anonStubs.get(ak).push(i);
       }
     }
     rows.forEach(index);
+    const anonUsed = new Map();
 
     function add(r) {
       const copy = r.slice();
@@ -124,6 +135,8 @@
       for (const tag of newMeta.tags) if (!oldMeta.tags.includes(tag) && oldMeta.tags.length < 20) oldMeta.tags.push(tag);
       if (!oldMeta.note && newMeta.note) oldMeta.note = newMeta.note;
       if (newMeta.starred) oldMeta.starred = true;
+      if (newMeta.firstMsgAt && (!oldMeta.firstMsgAt || newMeta.firstMsgAt < oldMeta.firstMsgAt)) oldMeta.firstMsgAt = newMeta.firstMsgAt;
+      if (newMeta.lastMsgAt && (!oldMeta.lastMsgAt || newMeta.lastMsgAt > oldMeta.lastMsgAt)) oldMeta.lastMsgAt = newMeta.lastMsgAt;
       classify(old);
     }
 
@@ -131,6 +144,19 @@
       const hit = r[4] ? urls.get(cleanUrl(r[4])) : undefined;
       if (hit !== undefined) {
         join(hit, r);
+        continue;
+      }
+      if (!r[0] && !r[4]) {
+        const ak = anonKey(r);
+        const list = anonStubs.get(ak) || [];
+        const used = anonUsed.get(ak) || 0;
+        if (used < list.length) {
+          anonUsed.set(ak, used + 1);
+          join(list[used], r);
+        } else {
+          anonUsed.set(ak, used + 1);
+          add(r);
+        }
         continue;
       }
       const candidates = (names.get(norm(r[0])) || []).filter(i => !rows[i][4] || !r[4]);
@@ -268,6 +294,142 @@
     return rows;
   }
 
+  function fadingWarmTies(rows, contacts = [], todayStr = new Date().toISOString().slice(0, 10), staleDays = 180) {
+    const todayMs = Date.parse(todayStr + 'T12:00:00Z');
+    const trackedActive = new Set(
+      contacts.filter(c => c.status === 'Meeting' || c.status === 'Replied' || (c.due && c.due >= todayStr))
+        .map(c => c.url ? cleanUrl(c.url) : norm(c.name))
+    );
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if ((Number(r[5]) || 0) < 2) continue;
+      const key = r[4] ? cleanUrl(r[4]) : norm(r[0]);
+      if (trackedActive.has(key)) continue;
+      const lastAt = r[8]?.lastMsgAt || r[3];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(lastAt || '')) continue;
+      const daysSilent = Math.round((todayMs - Date.parse(lastAt + 'T12:00:00Z')) / 86400000);
+      if (daysSilent >= staleDays) {
+        out.push({ index: i, row: r, daysSilent, messages: r[5], lastAt, priority: r[5] * daysSilent });
+      }
+    }
+    return out.sort((a, b) => b.priority - a.priority);
+  }
+
+  function warmBridges(rows, contacts = [], companyQuery = '', todayStr = new Date().toISOString().slice(0, 10)) {
+    const q = norm(companyQuery);
+    if (!q) return { direct: [], alumni: [] };
+    const direct = [], alumni = [];
+    rows.forEach((r, index) => {
+      const score = signalScore(r, contacts, todayStr);
+      if (norm(r[1]).includes(q)) {
+        direct.push({ index, row: r, score, relation: 'Current' });
+      } else if ((r[8]?.history || []).some(h => norm(h.company).includes(q))) {
+        const past = r[8].history.find(h => norm(h.company).includes(q));
+        alumni.push({ index, row: r, score, relation: 'Former (' + (past?.company || companyQuery) + ')' });
+      }
+    });
+    direct.sort((a, b) => b.score - a.score || b.row[5] - a.row[5]);
+    alumni.sort((a, b) => b.score - a.score || b.row[5] - a.row[5]);
+    return { direct, alumni };
+  }
+
+  function computeSnapshotDiff(oldRows = [], newRows = [], todayStr = new Date().toISOString().slice(0, 10)) {
+    const oldByKey = new Map();
+    const oldAnonCounts = new Map(), newAnonCounts = new Map();
+    const rowKey = (r, counts) => {
+      if (r[4]) return cleanUrl(r[4]);
+      if (r[0]) return norm(r[0]);
+      const base = 'anon:' + (r[3] || '') + ':' + norm(r[1]) + ':' + norm(r[2]);
+      const n = (counts.get(base) || 0) + 1;
+      counts.set(base, n);
+      return base + '#' + n;
+    };
+    for (const r of oldRows) {
+      const k = rowKey(r, oldAnonCounts);
+      if (k && !oldByKey.has(k)) oldByKey.set(k, r);
+    }
+    const newKeys = new Set();
+    const roleChanges = [];
+    const addedSamples = [];
+    let addedCount = 0;
+    for (const r of newRows) {
+      const k = rowKey(r, newAnonCounts);
+      if (k) newKeys.add(k);
+      const prev = k ? oldByKey.get(k) : null;
+      if (!prev) {
+        addedCount++;
+        if (addedSamples.length < 15 && r[0]) addedSamples.push(r[0] + (r[1] ? ' (' + r[1] + ')' : ''));
+      } else if ((r[1] && prev[1] && norm(r[1]) !== norm(prev[1])) || (r[2] && prev[2] && norm(r[2]) !== norm(prev[2]))) {
+        if (roleChanges.length < 50) {
+          roleChanges.push({
+            name: r[0] || prev[0],
+            oldCompany: prev[1] || '',
+            newCompany: r[1] || prev[1] || '',
+            oldTitle: prev[2] || '',
+            newTitle: r[2] || prev[2] || ''
+          });
+        }
+      }
+    }
+    let missingCount = 0;
+    for (const k of oldByKey.keys()) if (!newKeys.has(k)) missingCount++;
+    return {
+      date: todayStr,
+      previousCount: oldRows.length,
+      currentCount: newRows.length,
+      addedCount,
+      missingCount,
+      roleChanges,
+      addedSamples
+    };
+  }
+
+  function computeWeeklyProgress(contacts = [], todayStr = new Date().toISOString().slice(0, 10), goal = 5) {
+    const safeGoal = Math.max(1, Math.min(100, Number(goal) || 5));
+    const endMs = Date.parse(todayStr + 'T12:00:00Z');
+    const startMs = endMs - 6 * 86400000;
+    let completed = 0;
+    for (const c of contacts) {
+      const tp = Array.isArray(c.touchpoints) && c.touchpoints.length ? c.touchpoints : [{ at: c.date }];
+      const recentCount = tp.filter(item => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(item?.at || '')) return false;
+        const ms = Date.parse(item.at + 'T12:00:00Z');
+        return ms >= startMs && ms <= endMs;
+      }).length;
+      completed += recentCount;
+    }
+    return { completed, goal: safeGoal, pct: Math.min(100, Math.round((completed / safeGoal) * 100)) };
+  }
+
+  function buildMeetingBrief(row, index, rows = [], contacts = [], todayStr = new Date().toISOString().slice(0, 10)) {
+    const meta = ensureMeta(row.slice());
+    const score = signalScore(row, contacts, todayStr);
+    const outreachRec = contacts.find(c => (row[4] && c.url === row[4]) || (norm(c.name) === norm(row[0]) && (!row[1] || !c.company || norm(c.company) === norm(row[1])))) || null;
+    const colleagues = row[1] ? warmBridges(rows, contacts, row[1], todayStr).direct.filter(x => x.index !== index).slice(0, 5) : [];
+    const lines = [
+      '# Meeting Brief: ' + (row[0] || 'Contact'),
+      'Generated: ' + todayStr + ' | Signal Score: ' + score + '/100' + (meta.starred ? ' | VIP' : ''),
+      row[2] || row[1] ? '**Role:** ' + [row[2], row[1]].filter(Boolean).join(' at ') : '',
+      row[4] ? '**Profile:** ' + row[4] : '',
+      row[3] ? '**Connected:** ' + row[3] + ' | **Archive chats:** ' + (row[5] || 0) + (meta.lastMsgAt ? ' (last ' + meta.lastMsgAt + ')' : '') : '',
+      meta.tags.length ? '**Tags:** ' + meta.tags.join(', ') : '',
+      meta.note ? '\n## Private Notes\n' + meta.note : '',
+      meta.history.length ? '\n## Role History\n' + meta.history.map(h => '- ' + [h.title, h.company].filter(Boolean).join(' at ') + ' (' + (h.at || 'prior') + ')').join('\n') : '',
+      outreachRec ? '\n## Outreach (' + outreachRec.status + ')\n- Logged: ' + outreachRec.date + (outreachRec.due ? ' | Next due: ' + outreachRec.due : '') +
+        (outreachRec.note ? '\n- Outreach note: ' + outreachRec.note : '') +
+        ((outreachRec.touchpoints || []).length ? '\n' + outreachRec.touchpoints.map(tp => '  - ' + tp.at + ' [' + tp.kind + '] ' + tp.note).join('\n') : '') : '',
+      colleagues.length ? '\n## Mutual Colleagues at ' + row[1] + '\n' + colleagues.map(c => '- ' + c.row[0] + (c.row[2] ? ' (' + c.row[2] + ')' : '') + ' · Signal ' + c.score).join('\n') : ''
+    ].filter(Boolean);
+    return {
+      score,
+      meta,
+      outreach: outreachRec,
+      colleagues,
+      markdown: lines.join('\n')
+    };
+  }
+
   function computeAnalytics(rows, contacts = [], todayStr = new Date().toISOString().slice(0, 10)) {
     const n = rows.length || 1;
     let withCompany = 0, withTitle = 0, withUrl = 0, withEmail = 0, withMessages = 0, totalScore = 0;
@@ -297,6 +459,7 @@
     const quarterly = [...quarterMap].sort((a, b) => a[0].localeCompare(b[0])).slice(-8);
     const dueCount = contacts.filter(c => c.due && c.due <= todayStr && c.status !== 'Closed').length;
     const overdueCount = contacts.filter(c => c.due && c.due < todayStr && c.status !== 'Closed').length;
+    const fadingCount = fadingWarmTies(rows, contacts, todayStr).length;
     const completeness = rows.length ? Math.round(((withCompany + withTitle + withUrl) / (n * 3)) * 100) : 0;
     const groupCounts = GROUPS.map((name, idx) => ({
       name,
@@ -318,6 +481,7 @@
       quarterly,
       dueCount,
       overdueCount,
+      fadingCount,
       avgSignal: rows.length ? Math.round(totalScore / rows.length) : 0,
       groupCounts
     };
@@ -398,7 +562,7 @@
       schema: 'signal-diagnostics-1',
       generatedAt: new Date().toISOString().slice(0, 10),
       mode: String(mode || 'Demo'),
-      theme: String(theme || 'mint'),
+      theme: String(theme || 'cyan'),
       activityLoggingEnabled: Boolean(opt),
       aggregates: {
         totalConnections: rows.length,
@@ -426,6 +590,11 @@
     findDuplicates,
     mergeContacts,
     parseICS,
+    fadingWarmTies,
+    warmBridges,
+    computeSnapshotDiff,
+    computeWeeklyProgress,
+    buildMeetingBrief,
     computeAnalytics,
     encryptVault,
     decryptVault,

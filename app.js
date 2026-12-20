@@ -2,8 +2,9 @@
 
 const {
   GROUPS, COLORS, classify, ensureMeta, signalScore, planMerge, applyConflict,
-  findDuplicates, mergeContacts, parseICS, computeAnalytics, encryptVault,
-  decryptVault, buildDiagnosticBundle
+  findDuplicates, mergeContacts, parseICS, fadingWarmTies, warmBridges,
+  computeSnapshotDiff, computeWeeklyProgress, buildMeetingBrief,
+  computeAnalytics, encryptVault, decryptVault, buildDiagnosticBundle
 } = NetworkCore;
 
 const $ = id => document.getElementById(id);
@@ -57,17 +58,20 @@ const disk = {
 };
 
 let net = disk.get('data', null) || (window.privateSeed ? structuredClone(window.privateSeed) : sampleNetwork());
-let remember = !!disk.get('data', null);
+let rememberMode = disk.get('data', null) ? 'idb' : 'memory';
+let lockedPassphrase = '';
+let hasLockedVault = false;
 let reviews = disk.get('reviews', []), events = disk.get('activity', []), opt = disk.get('opt', false);
 let themeId = disk.get('theme', 'cyan');
 if (!themes.some(t => t.id === themeId)) themeId = 'cyan';
+let weeklyGoal = Number(disk.get('weeklyGoal', 5)) || 5;
 let folderDigests = net.folderDigests && typeof net.folderDigests === 'object' ? { ...net.folderDigests } : {};
 let dirHandle = null;
 
 let page = 'overview', filter = '', query = '', company = '', month = '', tagFilter = '',
   chat = 'All histories', sort = 'Newest first', offset = 0, chart = 'Companies',
-  mapMode = 'clusters', mapAnimate = true, outreachView = 'kanban', statusFilter = '',
-  backup = null, pending = null, toastTimer, mapHandle = null;
+  mapMode = 'clusters', mapAnimate = true, mapSpotlight = '', outreachView = 'kanban', statusFilter = '',
+  bridgeQuery = '', focusedRowPos = -1, backup = null, pending = null, toastTimer, mapHandle = null;
 const selectedRows = new Set();
 
 const dialog = $('modal'), main = $('main');
@@ -82,9 +86,10 @@ function applyTheme() {
 
 const modal = (title, body, wide = false) => {
   dialog.style.width = wide ? 'min(1060px,96vw)' : '';
-  dialog.innerHTML = '<div class="between"><h2 id="modalTitle">' + esc(title) + '</h2>' + B('Close', 'close', 'bare') + '</div>' + body + '<p class="warn" id="error" role="alert"></p>';
+  dialog.innerHTML = '<div class="between"><h2 id="modalTitle" tabindex="-1">' + esc(title) + '</h2>' + B('Close', 'close', 'bare') + '</div>' + body + '<p class="warn" id="error" role="alert"></p>';
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
+  $('modalTitle')?.focus();
 };
 
 function toast(s) {
@@ -103,14 +108,22 @@ function track(action) {
   events = events.slice(-500);
   disk.put('activity', events);
 }
-function save() {
-  if (remember) {
-    net.folderDigests = folderDigests;
-    if (!disk.put('data', net)) {
-      remember = false;
-      disk.clear('data');
-      toast('Storage unavailable. Export a backup before closing.');
+async function save() {
+  if (rememberMode === 'memory') return;
+  net.folderDigests = folderDigests;
+  if (rememberMode === 'locked' && lockedPassphrase) {
+    try {
+      await SignalStorage.saveLocked(key, { format: 'signal-1', ...net }, lockedPassphrase);
+      hasLockedVault = true;
+    } catch {
+      toast('Could not encrypt browser vault. Export a backup before closing.');
     }
+    return;
+  }
+  const res = await SignalStorage.savePlain(key, net);
+  if (!res.ok) {
+    rememberMode = 'memory';
+    toast('Storage unavailable. Export a backup before closing.');
   }
 }
 function update(action) {
@@ -141,6 +154,7 @@ function clearFilters() {
   chat = 'All histories';
   sort = 'Newest first';
   offset = 0;
+  focusedRowPos = -1;
   selectedRows.clear();
 }
 function destroyMap() {
@@ -164,7 +178,11 @@ function render() {
   destroyMap();
   applyTheme();
   $('nav').innerHTML = Object.entries(labels).map(([id, n]) => '<a href="#' + id + '" ' + (id === page ? 'aria-current="page" class="active"' : '') + '>' + icon(id) + n + '</a>').join('');
-  $('saveState').textContent = remember ? 'Saved in this browser • Unencrypted' : net.mode === 'Demo' ? 'Sample network • No account required' : 'Session changes only • Back up edits before closing';
+  $('saveState').textContent = rememberMode === 'locked'
+    ? 'Locked AES-GCM vault in IndexedDB • Unlocked for session'
+    : rememberMode === 'idb'
+      ? 'Saved in IndexedDB • Unencrypted'
+      : net.mode === 'Demo' ? 'Sample network • No account required' : 'Session changes only • Back up edits before closing';
   if (page === 'overview') overview();
   if (page === 'people') directory();
   if (page === 'outreach') outreach();
@@ -195,18 +213,24 @@ function overview() {
   const d = net.rows, t = net.contacts, due = t.filter(isDue), overdue = t.filter(isOverdue);
   const orgs = buckets(d, r => r[1]), active = d.filter(r => r[5] > 0), starred = d.filter(r => r[8]?.starred);
   const stats = computeAnalytics(d, t, today());
+  const weekly = computeWeeklyProgress(t, today(), weeklyGoal);
   const badge = '<span class="badge ' + (net.mode === 'Demo' ? 'demo' : '') + '"><i class="dot"></i>' + esc(net.mode) + ' data</span>';
-  const triage = due.length ? '<div class="triage-banner"><div class="row"><span class="badge warn-badge"><i class="dot"></i>' + due.length + ' DUE</span><span><strong>' + num(due.length) + ' outreach follow-up' + (due.length === 1 ? '' : 's') + '</strong> due' + (overdue.length ? ' (' + overdue.length + ' overdue)' : ' today') + '.</span></div><div class="row">' + B('Open Due Triage', 'dueTriage', 'primary') + B('Safe OS Alert', 'notifyDue') + '</div></div>' : '';
+  const vaultBanner = hasLockedVault && rememberMode !== 'locked'
+    ? '<div class="triage-banner"><div class="row"><span class="badge"><i class="dot"></i>LOCKED VAULT</span><span>An AES-GCM encrypted workspace is stored in this browser.</span></div>' + B('Unlock Saved Vault', 'unlockBrowserVaultPrompt', 'primary') + '</div>'
+    : '';
+  const triage = due.length ? '<div class="triage-banner"><div class="row"><span class="badge warn-badge"><i class="dot"></i>' + due.length + ' DUE</span><span><strong>' + num(due.length) + ' outreach follow-up' + (due.length === 1 ? '' : 's') + '</strong> due' + (overdue.length ? ' (' + overdue.length + ' overdue)' : ' today') + ' · Weekly goal: ' + weekly.completed + '/' + weekly.goal + '</span></div><div class="row">' + B('Open Due Triage', 'dueTriage', 'primary') + B('Safe OS Alert', 'notifyDue') + '</div></div>' : '';
 
   main.innerHTML = header('Network command', (net.mode === 'Demo' ? 'Explore the synthetic network or import your own files locally.' : 'Snapshot updated ' + day(net.date) + ' · All records stay on this device.'), badge + B('Explore archive', 'archive') + B(icon('lock') + ' Data controls', 'sources')) +
-    triage +
+    vaultBanner + triage +
     '<section class="grid kpis">' +
     metric(0, 'Connections', 'people', d, num(orgs.length) + ' organizations · Avg signal ' + stats.avgSignal, 'group') +
-    metric(1, 'Warm chats', 'pulse', active, num(stats.warmUntracked) + ' untracked in outreach', 'filterChat', 'Has messages') +
+    metric(1, 'Warm chats', 'pulse', active, num(stats.fadingCount) + ' fading warm ties', 'filterChat', 'Fading warm ties') +
     metric(4, 'VIP & Starred', 'star', starred, stats.completeness + '% profile health', 'filterChat', 'Starred VIP') +
-    metric(5, 'Outreach', 'outreach', t.map(x => ['', '', '', x.date]), due.length + ' follow-ups due', 'pipeline') +
+    metric(5, 'Outreach', 'outreach', t.map(x => ['', '', '', x.date]), due.length + ' due · Weekly ' + weekly.completed + '/' + weekly.goal, 'pipeline') +
     '</section>' +
-    '<section class="grid charts"><article class="panel graph"><div class="between"><div><h2>Network constellation</h2><span class="mono">01 / INTERACTIVE RADAR</span></div><div class="row"><div class="segment">' + [['clusters', 'Clusters'], ['companies', 'Companies'], ['outreach', 'Outreach']].map(([m, lbl]) => B(lbl, 'mapMode', m === mapMode ? 'active' : '', m)).join('') + '</div>' + B(mapAnimate ? 'Pause' : 'Live', 'toggleMapMotion', 'pill') + '</div></div><div class="map-stage" id="constellationStage"></div><div class="tools" style="margin:4px 0 0">' + GROUPS.map(g => B(esc(g) + ' · ' + num(d.filter(r => r[6].includes(g)).length), 'group', 'pill', g)).join('') + '</div></article><article class="panel" id="distribution"></article></section>' +
+    '<section class="grid charts"><article class="panel graph"><div class="between"><div><h2>Network constellation</h2><span class="mono">01 / INTERACTIVE RADAR</span></div><div class="row"><div class="segment">' + [['clusters', 'Clusters'], ['companies', 'Companies'], ['outreach', 'Outreach']].map(([m, lbl]) => B(lbl, 'mapMode', m === mapMode ? 'active' : '', m)).join('') + '</div>' + B(mapAnimate ? 'Pause' : 'Live', 'toggleMapMotion', 'pill') + '</div></div>' +
+    '<div class="map-bar"><input type="search" id="mapSpotlight" placeholder="Spotlight node, company, tag, or role…" value="' + esc(mapSpotlight) + '" aria-label="Spotlight constellation"><span id="spotCount" class="pill-sm" ' + (mapSpotlight ? '' : 'hidden') + '></span><div class="row tight map-zoom">' + B('−', 'mapZoom', '', '0.82') + B('Reset', 'mapZoom', '', 'reset') + B('+', 'mapZoom', '', '1.22') + '</div></div>' +
+    '<div class="map-stage" id="constellationStage"></div><div class="tools" style="margin:4px 0 0">' + GROUPS.map(g => B(esc(g) + ' · ' + num(d.filter(r => r[6].includes(g)).length), 'group', 'pill', g)).join('') + '</div></article><article class="panel" id="distribution"></article></section>' +
     '<section class="panel"><div class="between"><h2>Highest-signal & recent contacts</h2><div class="row">' + B('Network insights →', 'goInsights', 'bare') + B('View all →', 'group', 'bare') + '</div></div><div style="height:12px"></div>' +
     table(d.map((r, i) => [r, i]).sort((a, b) => signalScore(b[0], t, today()) - signalScore(a[0], t, today()) || b[0][3].localeCompare(a[0][3])).slice(0, 6)) +
     '</section>' +
@@ -214,6 +238,19 @@ function overview() {
 
   mountMap();
   bars();
+  if ($('mapSpotlight')) {
+    $('mapSpotlight').oninput = e => {
+      mapSpotlight = e.target.value;
+      const matches = mapHandle?.setSpotlight(mapSpotlight) || 0;
+      if ($('spotCount')) {
+        $('spotCount').hidden = !mapSpotlight.trim();
+        $('spotCount').textContent = matches + ' lit';
+      }
+    };
+    if (mapSpotlight.trim() && $('spotCount')) {
+      $('spotCount').textContent = (mapHandle?.setSpotlight(mapSpotlight) || 0) + ' lit';
+    }
+  }
 }
 
 function mountMap() {
@@ -228,6 +265,7 @@ function mountMap() {
     colors: COLORS,
     mode: mapMode,
     animate: mapAnimate,
+    spotlight: mapSpotlight,
     todayStr: today(),
     accent: activeTheme.accent,
     onGroup: g => { clearFilters(); filter = g; go('people'); },
@@ -267,12 +305,13 @@ function table(a, selectable = false) {
   return '<div class="table"><table><thead><tr>' +
     (selectable ? '<th><input type="checkbox" id="selectPage" aria-label="Select page" ' + (pageSelected ? 'checked' : '') + '></th>' : '') +
     '<th>VIP</th><th>Connection</th><th>Organization</th><th>Role</th><th>Signal</th><th>Connected</th><th>Chats</th><th></th></tr></thead><tbody>' +
-    a.map(([r, i]) => {
+    a.map(([r, i], pos) => {
       const sc = signalScore(r, t, dStr);
       const cls = sc >= 70 ? 'score-hi' : sc >= 45 ? 'score-mid' : '';
       const starred = r[8]?.starred;
       const tags = (r[8]?.tags || []).slice(0, 2).map(tg => '<span class="pill-sm">' + esc(tg) + '</span>').join(' ');
-      return '<tr>' +
+      const kbdCls = selectable && pos === focusedRowPos ? ' class="kbd-focus"' : '';
+      return '<tr' + kbdCls + ' data-row-idx="' + i + '">' +
         (selectable ? '<td><input type="checkbox" class="rowPick" data-pick="' + i + '" aria-label="Select ' + esc(r[0]) + '" ' + (selectedRows.has(i) ? 'checked' : '') + '></td>' : '') +
         '<td><button class="star-btn ' + (starred ? 'on' : '') + '" data-do="toggleStar" data-val="' + i + '" aria-label="Toggle VIP">' + (starred ? '★' : '☆') + '</button></td>' +
         '<td>' + person(r[0], i) + (tags ? '<div class="row tight" style="margin-top:4px">' + tags + '</div>' : '') + '</td>' +
@@ -286,20 +325,21 @@ function table(a, selectable = false) {
 }
 
 function directory() {
-  main.innerHTML = header('People', 'Search, tag, score, and manage contacts locally on your device.', B('＋ Add person', 'newPerson') + B(icon('download') + ' Export results', 'export')) +
-    '<section class="panel"><div class="tools"><input type="search" id="search" placeholder="Search names, companies, roles, tags or notes" aria-label="Search people" value="' + esc(query) + '"><select aria-label="Sort people" id="sort">' + optionList(['Newest first', 'Signal score', 'Name A–Z', 'Most messages'], sort) + '</select><select id="chat" aria-label="Filter people">' + optionList(['All histories', 'Starred VIP', 'Has messages', 'No matched messages', 'Missing title or company', 'Has email', 'Warm & untracked'], chat) + '</select>' + B('Reset', 'reset') + '</div><div class="tools" id="tags"></div><div id="bulkBar"></div><div id="results"></div></section>';
-  $('search').oninput = e => { query = e.target.value; offset = 0; showRows(); };
+  main.innerHTML = header('People', 'Search, tag, score, and manage contacts locally. Use J/K, S, O, and Enter on rows.', B('＋ Add person', 'newPerson') + B(icon('download') + ' Export results', 'export')) +
+    '<section class="panel"><div class="tools"><input type="search" id="search" placeholder="Search names, companies, roles, tags or notes" aria-label="Search people" value="' + esc(query) + '"><select aria-label="Sort people" id="sort">' + optionList(['Newest first', 'Signal score', 'Name A–Z', 'Most messages'], sort) + '</select><select id="chat" aria-label="Filter people">' + optionList(['All histories', 'Starred VIP', 'Fading warm ties', 'Has messages', 'No matched messages', 'Missing title or company', 'Has email', 'Warm & untracked'], chat) + '</select>' + B('Reset', 'reset') + '</div><div class="tools" id="tags"></div><div id="bulkBar"></div><div id="results"></div></section>';
+  $('search').oninput = e => { query = e.target.value; offset = 0; focusedRowPos = -1; showRows(); };
   $('search').onchange = () => track('Search directory');
-  $('sort').onchange = e => { sort = e.target.value; offset = 0; showRows(); };
-  $('chat').onchange = e => { chat = e.target.value; offset = 0; showRows(); };
+  $('sort').onchange = e => { sort = e.target.value; offset = 0; focusedRowPos = -1; showRows(); };
+  $('chat').onchange = e => { chat = e.target.value; offset = 0; focusedRowPos = -1; showRows(); };
   showRows();
 }
 
 function filtered() {
   const t = net.contacts, dStr = today();
   const trackedKeys = new Set(t.map(c => c.url ? norm(c.url).replace(/\/$/, '') : norm(c.name)));
+  const fadingSet = chat === 'Fading warm ties' ? new Set(fadingWarmTies(net.rows, t, dStr).map(x => x.index)) : null;
   const q = norm(query);
-  return net.rows.map((r, i) => [r, i]).filter(([r]) => {
+  return net.rows.map((r, i) => [r, i]).filter(([r, i]) => {
     if (filter && !r[6].includes(filter)) return false;
     if (company && r[1] !== company) return false;
     if (month && !r[3].startsWith(month)) return false;
@@ -309,6 +349,7 @@ function filtered() {
       if (!hay.includes(q)) return false;
     }
     if (chat === 'Starred VIP') return Boolean(r[8]?.starred);
+    if (chat === 'Fading warm ties') return fadingSet.has(i);
     if (chat === 'Has messages') return r[5] > 0;
     if (chat === 'No matched messages') return !r[5];
     if (chat === 'Has email') return Boolean(r[7]);
@@ -357,15 +398,16 @@ function showRows() {
 }
 
 function detail(i) {
-  const r = net.rows[i] || ['', '', '', today(), '', 0, [], '', { tags: [], note: '', history: [], starred: false, source: 'Manual' }];
+  const r = net.rows[i] || ['', '', '', today(), '', 0, [], '', { tags: [], note: '', history: [], starred: false, source: 'Manual', firstMsgAt: '', lastMsgAt: '' }];
   const meta = ensureMeta(r);
   const sc = i < 0 ? 0 : signalScore(r, net.contacts, today());
   const quickTags = ['VIP', 'Hiring', 'Mentor', 'Target', 'Met IRL'];
   const historyHtml = meta.history.length ? '<details><summary>Role & company history (' + meta.history.length + ')</summary><div class="stack" style="margin-top:8px">' +
     meta.history.map(h => '<div class="timeline-item"><strong>' + esc(h.title || 'Unknown role') + '</strong> <small>at ' + esc(h.company || 'Unknown org') + '</small><br><small>Recorded ' + esc(h.at || '—') + ' · ' + esc(h.source || 'Update') + '</small></div>').join('') + '</div></details>' : '';
+  const msgRange = meta.lastMsgAt ? ' · last chat ' + day(meta.lastMsgAt) : '';
 
   modal(i < 0 ? 'Add a person' : 'Contact inspector',
-    '<div class="between box"><div><span class="score-pill score-hi">Signal ' + sc + '/100</span> <span class="pill-sm">' + esc(meta.source || net.mode) + '</span> <small style="display:inline;margin-left:6px">' + num(r[5]) + ' matched chats</small></div>' +
+    '<div class="between box"><div><span class="score-pill score-hi">Signal ' + sc + '/100</span> <span class="pill-sm">' + esc(meta.source || net.mode) + '</span> <small style="display:inline;margin-left:6px">' + num(r[5]) + ' matched chats' + esc(msgRange) + '</small></div>' +
     '<div class="row">' + (r[4] ? link('LinkedIn', maskLink(r[4])) : '') + '</div></div>' +
     '<label class="row box"><input type="checkbox" id="pStar" ' + (meta.starred ? 'checked' : '') + '>Pin as VIP / High-Priority Contact</label>' +
     field('Full name', 'pName', r[0]) + field('Company', 'pCompany', r[1]) + field('Position', 'pTitle', r[2]) +
@@ -375,7 +417,7 @@ function detail(i) {
     textarea('Private relationship notes', 'pNote', meta.note, 'Context on how you met, topics discussed, or follow-up reminders...') +
     historyHtml +
     '<div class="actions">' + B('Save contact', 'savePerson', 'primary', i) +
-    (i < 0 ? '' : B('Track outreach', 'track', '', i) + B('Copy safe summary', 'copyPerson', '', i) + B('Delete', 'deletePerson', '', i)) +
+    (i < 0 ? '' : B('Track outreach', 'track', '', i) + B('Meeting brief', 'meetingBrief', '', i) + B('Copy safe summary', 'copyPerson', '', i) + B('Delete', 'deletePerson', '', i)) +
     '</div><small>Only keep details you have permission to store. Edits stay strictly local.</small>');
   track('Open contact');
 }
@@ -387,7 +429,7 @@ function savePerson(i) {
   if (!$('pEmail').checkValidity()) return fail('Check the email address.');
   if (url && net.rows.some((x, j) => j !== i && norm(x[4]) === norm(url))) return fail('That profile already exists. Search for it to edit the record.');
   const tags = v('pTags').split(',').map(x => x.trim()).filter(Boolean).slice(0, 20);
-  const oldMeta = old ? ensureMeta(old) : { history: [], source: 'Manual' };
+  const oldMeta = old ? ensureMeta(old) : { history: [], source: 'Manual', firstMsgAt: '', lastMsgAt: '' };
   const history = oldMeta.history.slice();
   if (old && (norm(old[1]) !== norm(v('pCompany')) || norm(old[2]) !== norm(v('pTitle'))) && (old[1] || old[2])) {
     history.unshift({ company: old[1] || '', title: old[2] || '', at: today(), source: 'Manual edit' });
@@ -397,11 +439,13 @@ function savePerson(i) {
     note: $('pNote').value.trim(),
     history: history.slice(0, 30),
     starred: $('pStar').checked,
-    source: oldMeta.source || 'Manual'
+    source: oldMeta.source || 'Manual',
+    firstMsgAt: oldMeta.firstMsgAt || '',
+    lastMsgAt: oldMeta.lastMsgAt || ''
   };
   const r = classify([v('pName'), v('pCompany'), v('pTitle'), v('pDate'), url, old?.[5] || 0, [], v('pEmail'), meta]);
   if (i < 0) {
-    if (net.mode === 'Demo') { backup = net; net = { rows: [], contacts: [], mode: 'Local', categories: [], insights: [], date: today() }; }
+    if (net.mode === 'Demo') { backup = net; net = { rows: [], contacts: [], mode: 'Local', categories: [], insights: [], snapshots: [], date: today() }; }
     net.rows.push(r);
   } else {
     net.rows[i] = r;
@@ -415,6 +459,10 @@ function outreach() {
   const dueList = net.contacts.map((c, i) => [c, i]).filter(([c]) => isDue(c));
   const list = net.contacts.map((c, i) => [c, i]).filter(([c]) => !statusFilter || (statusFilter === 'Due' ? isDue(c) : c.status === statusFilter))
     .sort(([a], [b]) => Number(!!isDue(b)) - Number(!!isDue(a)) || (a.due || 'z').localeCompare(b.due || 'z') || b.date.localeCompare(a.date));
+  const weekly = computeWeeklyProgress(net.contacts, today(), weeklyGoal);
+  const activeTheme = themes.find(t => t.id === themeId) || themes[0];
+  const wCirc = 2 * Math.PI * 14, wDash = (weekly.pct / 100) * wCirc;
+  const goalWidget = '<div class="goal-pill"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="14" fill="none" stroke="#1a2c40" stroke-width="4"/><circle cx="18" cy="18" r="14" fill="none" stroke="' + activeTheme.accent + '" stroke-width="4" stroke-linecap="round" stroke-dasharray="' + wDash.toFixed(1) + ' ' + wCirc.toFixed(1) + '" transform="rotate(-90 18 18)"/></svg><div><strong>' + weekly.completed + ' / ' + weekly.goal + '</strong><small>Weekly goal</small></div><div class="row tight">' + B('−', 'goalDelta', 'k-step', '-1') + B('+', 'goalDelta', 'k-step', '1') + '</div></div>';
 
   const triageStrip = dueList.length ? '<div class="triage-banner"><div><strong>' + dueList.length + ' follow-up' + (dueList.length === 1 ? '' : 's') + ' ready for triage</strong><small style="margin-left:8px">Manual check-in · nothing is sent automatically</small></div><div class="row">' + B('Safe OS Alert', 'notifyDue') + '</div></div>' : '';
 
@@ -426,7 +474,7 @@ function outreach() {
         const due = isDue(c), over = isOverdue(c);
         return '<div class="k-card ' + (due ? 'due' : '') + '" draggable="true" data-card="' + i + '">' +
           '<div class="between"><strong>' + esc(c.name) + '</strong>' + (due ? '<span class="pill-sm warn">' + (over ? 'Overdue' : 'Due') + '</span>' : '') + '</div>' +
-          '<small>' + esc(c.company || 'Independent') + (c.due && c.status !== 'Closed' ? ' · Due ' + day(c.due) : '') + '</small>' +
+          '<small>' + esc(c.company || 'Independent') + (c.due && c.status !== 'Closed' ? ' · Due ' + day(c.due) : '') + (c.cadenceDays ? ' · ↻' + c.cadenceDays + 'd' : '') + '</small>' +
           (c.note ? '<small style="color:#b9cbe0">' + esc(c.note.slice(0, 72)) + (c.note.length > 72 ? '…' : '') + '</small>' : '') +
           '<div class="k-actions"><div class="row tight">' +
           (stageIdx > 0 ? '<button class="k-step" data-do="moveStage" data-val="' + i + ':' + statuses[stageIdx - 1] + '" title="Move back">←</button>' : '') +
@@ -436,16 +484,16 @@ function outreach() {
   }).join('') + '</div>';
 
   const tableHtml = !list.length ? '<p class="empty">No matching entries.</p>' :
-    '<div class="table"><table><thead><tr><th>Contact</th><th>Organization</th><th>Stage</th><th>Logged</th><th>Fee policy</th><th>Follow-up</th><th>Actions</th></tr></thead><tbody>' +
-    list.map(([c, i]) => '<tr><td>' + person(c.name, i, 'edit') + '</td><td>' + esc(c.company || '—') + '</td><td class="green">' + esc(c.status) + '</td><td class="date">' + day(c.date) + '</td><td>' + esc(c.fee || 'Unknown') + '</td><td class="date ' + (isDue(c) ? 'warn' : '') + '">' + (c.status === 'Closed' ? '—' : day(c.due)) + '</td><td><div class="row">' + (isDue(c) ? B('+3d', 'snooze3', 'bare', i) + B('+7d', 'snooze', 'bare', i) : '') + B('Edit', 'edit', 'bare', i) + '</div></td></tr>').join('') +
+    '<div class="table"><table><thead><tr><th>Contact</th><th>Organization</th><th>Stage</th><th>Logged</th><th>Cadence</th><th>Follow-up</th><th>Actions</th></tr></thead><tbody>' +
+    list.map(([c, i]) => '<tr><td>' + person(c.name, i, 'edit') + '</td><td>' + esc(c.company || '—') + '</td><td class="green">' + esc(c.status) + '</td><td class="date">' + day(c.date) + '</td><td>' + (c.cadenceDays ? 'Every ' + c.cadenceDays + 'd' : esc(c.fee || 'One-off')) + '</td><td class="date ' + (isDue(c) ? 'warn' : '') + '">' + (c.status === 'Closed' ? '—' : day(c.due)) + '</td><td><div class="row">' + (isDue(c) ? B('+3d', 'snooze3', 'bare', i) + B('+7d', 'snooze', 'bare', i) : '') + B('Edit', 'edit', 'bare', i) + '</div></td></tr>').join('') +
     '</tbody></table></div>';
 
-  main.innerHTML = header('Outreach pipeline', 'Manual follow-up board · Drag cards across stages or switch to table view.',
-    '<div class="segment">' + [['kanban', 'Board'], ['table', 'Table']].map(([v, lbl]) => B(lbl, 'outreachMode', v === outreachView ? 'active' : '', v)).join('') + '</div>' + B('＋ Log outreach', 'edit', 'primary', -1)) +
+  main.innerHTML = header('Outreach pipeline', 'Manual follow-up board · Drag cards across stages, track recurring cadences, or switch to table view.',
+    goalWidget + '<div class="segment">' + [['kanban', 'Board'], ['table', 'Table']].map(([v, lbl]) => B(lbl, 'outreachMode', v === outreachView ? 'active' : '', v)).join('') + '</div>' + B('＋ Log outreach', 'edit', 'primary', -1)) +
     triageStrip +
     '<section class="panel"><div class="tools">' + ['', 'Due', ...statuses].map(s => B((s || 'All') + ' · ' + net.contacts.filter(c => !s || (s === 'Due' ? isDue(c) : c.status === s)).length, 'status', 'pill ' + (s === statusFilter ? 'active' : ''), s)).join('') + '</div>' +
     (outreachView === 'kanban' && !statusFilter ? boardHtml : tableHtml) +
-    '</section><div class="box">Outreach stages and reminders are strictly local. Copying a message draft never sends anything on LinkedIn.</div>';
+    '</section><div class="box">Outreach stages, touchpoint logs, and reminders are strictly local. Copying a draft never sends anything on LinkedIn.</div>';
 
   if (outreachView === 'kanban' && !statusFilter) bindKanban();
 }
@@ -478,16 +526,24 @@ function bindKanban() {
 }
 
 function edit(i, r) {
-  const c = net.contacts[i] || { name: r?.[0] || '', company: r?.[1] || '', title: r?.[2] || '', url: r?.[4] || '', date: today(), status: 'Saved', due: later(7), fee: 'Unknown', note: '' };
+  const c = net.contacts[i] || { name: r?.[0] || '', company: r?.[1] || '', title: r?.[2] || '', url: r?.[4] || '', date: today(), status: 'Saved', due: later(7), fee: 'Unknown', note: '', cadenceDays: 0, touchpoints: [] };
+  const tps = Array.isArray(c.touchpoints) ? c.touchpoints : [];
+  const cadenceOpts = [[0, 'None (one-off)'], [14, 'Every 14 days'], [30, 'Every 30 days'], [60, 'Every 60 days'], [90, 'Every 90 days']]
+    .map(([v, l]) => '<option value="' + v + '" ' + ((Number(c.cadenceDays) || 0) === v ? 'selected' : '') + '>' + l + '</option>').join('');
+  const tpHtml = tps.length ? '<div class="stack" style="margin-top:8px">' + tps.slice(0, 12).map(tp => '<div class="timeline-item"><strong>' + esc(tp.kind || 'Touchpoint') + '</strong> <small>· ' + day(tp.at) + '</small>' + (tp.note ? '<p style="margin-top:2px">' + esc(tp.note) + '</p>' : '') + '</div>').join('') + '</div>' : '<small>No individual touchpoints logged yet.</small>';
+  const matchedRowIdx = net.rows.findIndex(row => (c.url && row[4] === c.url) || (norm(row[0]) === norm(c.name) && (!c.company || !row[1] || norm(row[1]) === norm(c.company))));
+
   modal('Outreach record', (c.url ? link('Open profile', maskLink(c.url)) : '') +
     field('Contact', 'oName', c.name) + field('Company', 'oOrg', c.company) +
     '<div class="mapper-grid"><label class="field">Stage<select id="stage">' + optionList(statuses, c.status) + '</select></label>' +
-    '<label class="field">Fee policy<select id="fee">' + optionList(fees, c.fee || 'Unknown') + '</select></label></div>' +
+    '<label class="field">Recurring cadence<select id="cadence">' + cadenceOpts + '</select></label></div>' +
     '<div class="mapper-grid">' + field('Logged on', 'date', c.date, 'date') + field('Next follow-up', 'due', c.due || '', 'date') + '</div>' +
+    '<label class="field">Fee policy<select id="fee">' + optionList(fees, c.fee || 'Unknown') + '</select></label>' +
     '<div class="row tight">' + B('Due +3d', 'setDueOffset', 'pill', 3) + B('Due +7d', 'setDueOffset', 'pill', 7) + B('Due +14d', 'setDueOffset', 'pill', 14) + B('Clear due', 'setDueOffset', 'pill', '') + '</div>' +
     textarea('Private notes', 'note', c.note || '') +
+    (i >= 0 ? '<details open><summary>Touchpoint history (' + tps.length + ')</summary>' + tpHtml + '<div class="mapper-grid" style="margin-top:10px"><label class="field">Log touchpoint<select id="tpKind">' + optionList(['Check-in', 'Intro', 'Coffee chat', 'Referral', 'Thank-you'], 'Check-in') + '</select></label>' + field('Short note', 'tpNote', '') + '</div>' + B('＋ Log touchpoint & advance cadence', 'logTouchpoint', '', i) + '</details>' : '') +
     '<details><summary>Offline message draft helper</summary><label class="field">Template<select id="draftTpl"><option value="">Choose a template</option>' + Object.keys(draftTemplates).map(k => '<option>' + esc(k) + '</option>').join('') + '</select></label>' + textarea('Draft text (edit & copy manually)', 'draftBox', '') + B('Copy message draft', 'copyDraft') + '</details>' +
-    '<div class="actions">' + B('Save entry', 'saveEntry', 'primary', i) + (i < 0 ? '' : B('Remove', 'removeEntry', '', i)) + '</div>');
+    '<div class="actions">' + B('Save entry', 'saveEntry', 'primary', i) + (matchedRowIdx >= 0 ? B('Meeting brief', 'meetingBrief', '', matchedRowIdx) : '') + (i < 0 ? '' : B('Remove', 'removeEntry', '', i)) + '</div>');
   $('oName').dataset.url = c.url || '';
   $('oName').dataset.title = c.title || '';
   if ($('draftTpl')) {
@@ -501,6 +557,7 @@ function edit(i, r) {
 
 function entry(i) {
   if (!$('oName').value.trim() || !$('date').value) return fail('A name and date are required.');
+  const existing = i >= 0 ? net.contacts[i] : null;
   const c = {
     name: $('oName').value.trim(),
     url: $('oName').dataset.url || '',
@@ -510,7 +567,9 @@ function entry(i) {
     date: $('date').value,
     due: $('due').value,
     note: $('note').value,
-    fee: $('fee').value
+    fee: $('fee').value,
+    cadenceDays: Number($('cadence')?.value || 0),
+    touchpoints: Array.isArray(existing?.touchpoints) ? existing.touchpoints : [{ at: $('date').value, kind: 'Initial log', note: '' }]
   };
   if (i === -1) net.contacts.unshift(c);
   else net.contacts[i] = c;
@@ -522,28 +581,41 @@ function entry(i) {
 function insightsView() {
   const stats = computeAnalytics(net.rows, net.contacts, today());
   const dupes = findDuplicates(net.rows);
+  const fading = fadingWarmTies(net.rows, net.contacts, today());
+  const snapshots = Array.isArray(net.snapshots) ? net.snapshots : [];
   const circ = 2 * Math.PI * 42;
   const dash = (stats.completeness / 100) * circ;
   const activeTheme = themes.find(t => t.id === themeId) || themes[0];
   const maxQ = Math.max(1, ...stats.quarterly.map(([, n]) => n));
   const maxC = Math.max(1, ...stats.topCompanies.slice(0, 6).map(([, n]) => n));
   const topChat = net.rows.map((r, i) => [r, i]).filter(([r]) => r[5] > 0).sort((a, b) => b[0][5] - a[0][5]).slice(0, 6);
+  const bridgeSeed = bridgeQuery || stats.topCompanies[0]?.[0] || '';
+  const bridges = warmBridges(net.rows, net.contacts, bridgeSeed, today());
 
-  main.innerHTML = header('Network insights', 'Local-only intelligence, profile completeness audit, and duplicate radar.', B('Find & enrich gaps', 'filterChat', 'primary', 'Missing title or company')) +
+  main.innerHTML = header('Network insights', 'Local-only intelligence, fading ties, warm intro bridges, snapshot diffs, and duplicate radar.', B('Find & enrich gaps', 'filterChat', 'primary', 'Missing title or company')) +
     '<section class="grid half">' +
     '<article class="panel stack"><h2>Profile health & signal audit</h2><div class="gauge-wrap">' +
     '<svg class="gauge-svg" viewBox="0 0 100 100" aria-label="Profile completeness ' + stats.completeness + '%"><circle cx="50" cy="50" r="42" fill="none" stroke="#1a2c40" stroke-width="9"/><circle cx="50" cy="50" r="42" fill="none" stroke="' + activeTheme.accent + '" stroke-width="9" stroke-linecap="round" stroke-dasharray="' + dash.toFixed(1) + ' ' + circ.toFixed(1) + '" transform="rotate(-90 50 50)"/><text x="50" y="51" text-anchor="middle" fill="#fff" font-size="20" font-weight="700">' + stats.completeness + '%</text><text x="50" y="65" text-anchor="middle" fill="#97abbf" font-size="8">HEALTH</text></svg>' +
-    '<div class="stack" style="flex:1;min-width:190px"><p>Average signal score: <strong class="green">' + stats.avgSignal + ' / 100</strong></p><p>Top 5 organizations hold <strong>' + stats.top5Share + '%</strong> of your network.</p><p><strong>' + num(stats.warmUntracked) + '</strong> active message contacts have no outreach tracker yet.</p></div></div>' +
+    '<div class="stack" style="flex:1;min-width:190px"><p>Average signal score: <strong class="green">' + stats.avgSignal + ' / 100</strong></p><p>Top 5 organizations hold <strong>' + stats.top5Share + '%</strong> of your network.</p><p><strong>' + num(stats.fadingCount) + '</strong> fading warm ties (2+ chats, 180d+ quiet).</p></div></div>' +
     '<div class="audit-grid">' +
     B('<span>Missing titles</span><strong class="warn">' + num(stats.missingTitle) + '</strong>', 'filterChat', 'audit-card', 'Missing title or company') +
     B('<span>Missing companies</span><strong class="warn">' + num(stats.missingCompany) + '</strong>', 'filterChat', 'audit-card', 'Missing title or company') +
+    B('<span>Fading warm ties</span><strong class="green">' + num(stats.fadingCount) + '</strong>', 'filterChat', 'audit-card', 'Fading warm ties') +
     B('<span>Warm & untracked</span><strong class="green">' + num(stats.warmUntracked) + '</strong>', 'filterChat', 'audit-card', 'Warm & untracked') +
-    B('<span>Shared emails</span><strong>' + num(stats.hasEmail) + '</strong>', 'filterChat', 'audit-card', 'Has email') +
     '</div></article>' +
     '<article class="panel stack"><h2>Quarterly connection velocity</h2>' +
     (!stats.quarterly.length ? '<p class="empty">No connection dates found.</p>' :
       '<div class="trend">' + stats.quarterly.map(([q, n]) => '<button type="button" data-do="group" data-val=""><span class="number">' + n + '</span><i style="height:' + Math.max(6, Math.round((n / maxQ) * 145)) + 'px"></i><span>' + esc(q) + '</span></button>').join('') + '</div>') +
     '<small>Up to last 8 active quarters based on Connected On dates.</small></article></section>' +
+    '<section class="grid half">' +
+    '<article class="panel stack"><div class="between"><h2>Warm intro bridge finder</h2><span class="pill-sm">' + (bridges.direct.length + bridges.alumni.length) + ' paths</span></div>' +
+    '<div class="tools" style="margin:4px 0"><input type="search" id="bridgeInput" placeholder="Target company (e.g. Orbit, Google, Acme)" value="' + esc(bridgeSeed) + '"></div>' +
+    '<div class="row tight" style="flex-wrap:wrap">' + stats.topCompanies.slice(0, 4).map(([name]) => B(esc(name), 'setBridge', 'pill ' + (norm(bridgeSeed) === norm(name) ? 'active' : ''), name)).join('') + '</div>' +
+    '<div id="bridgeList">' + renderBridgeList(bridges) + '</div></article>' +
+    '<article class="panel stack"><div class="between"><h2>Fading warm ties · ' + fading.length + '</h2>' + (fading.length ? B('View all →', 'filterChat', 'bare', 'Fading warm ties') : '') + '</div>' +
+    (!fading.length ? '<p class="muted">No dormant multi-message contacts right now.</p>' :
+      fading.slice(0, 5).map(item => '<div class="box between" style="margin:4px 0;padding:10px 12px"><div>' + person(item.row[0], item.index) + '<small style="margin-left:42px">' + esc(item.row[1] || 'Independent') + ' · ' + item.messages + ' chats · ' + item.daysSilent + 'd quiet</small></div>' + B('Reconnect', 'track', 'bare', item.index) + '</div>').join('')) +
+    '</article></section>' +
     '<section class="grid half">' +
     '<article class="panel"><h2>Organization concentration</h2><div class="bars">' +
     (!stats.topCompanies.length ? '<p class="empty">No companies recorded.</p>' :
@@ -553,6 +625,12 @@ function insightsView() {
     (!topChat.length ? '<p class="empty">Import a LinkedIn ZIP with messages.csv to rank active threads.</p>' :
       topChat.map(([r, i]) => '<div class="between box" style="margin:6px 0;padding:10px 12px"><div>' + person(r[0], i) + '<small style="margin-left:42px">' + esc(r[1] || 'Independent') + '</small></div><span class="badge">' + r[5] + ' chats</span></div>').join('')) +
     '</div></article></section>' +
+    '<section class="panel stack"><h2>Snapshot diff & job changes · ' + snapshots.length + '</h2>' +
+    (!snapshots.length ? '<p class="muted">Import a newer CSV or LinkedIn archive over an existing workspace to see newly added contacts, departures, and detected role/company changes.</p>' :
+      snapshots.slice(0, 4).map(s => '<div class="box stack"><div class="between"><strong>Snapshot ' + day(s.date) + '</strong><span class="pill-sm">+' + s.addedCount + ' new · ' + s.roleChanges.length + ' role shifts · ' + s.missingCount + ' omitted</span></div>' +
+        (s.roleChanges.length ? s.roleChanges.slice(0, 6).map(rc => '<small>• <strong>' + esc(rc.name) + '</strong>: ' + esc([rc.oldTitle, rc.oldCompany].filter(Boolean).join(' @ ')) + ' → ' + esc([rc.newTitle, rc.newCompany].filter(Boolean).join(' @ ')) + '</small>').join('') : '<small>No company or title shifts detected in this diff.</small>') +
+        '</div>').join('')) +
+    '</section>' +
     '<section class="panel stack"><div class="between"><div><h2>Duplicate radar · ' + dupes.length + ' cluster' + (dupes.length === 1 ? '' : 's') + '</h2><p>Detects potential duplicates in your current directory. Nothing merges automatically.</p></div></div>' +
     (!dupes.length ? '<p class="muted">No duplicate URLs, emails, or identical full names detected.</p>' :
       dupes.slice(0, 12).map(d => {
@@ -561,6 +639,20 @@ function insightsView() {
         return '<div class="box between"><div><span class="pill-sm">' + esc(d.reason) + '</span> <strong>' + esc(a[0]) + '</strong> <small>(' + esc(a[1] || 'No org') + ' · ' + esc(a[2] || 'No title') + ') ↔ (' + esc(b[1] || 'No org') + ' · ' + esc(b[2] || 'No title') + ')</small></div><div class="row">' + B('Inspect #1', 'detail', 'bare', primary) + B('Merge pair', 'mergePair', '', primary + ':' + secondary) + '</div></div>';
       }).join('')) +
     '</section>';
+
+  if ($('bridgeInput')) {
+    $('bridgeInput').oninput = e => {
+      bridgeQuery = e.target.value;
+      const b = warmBridges(net.rows, net.contacts, bridgeQuery, today());
+      $('bridgeList').innerHTML = renderBridgeList(b);
+    };
+  }
+}
+
+function renderBridgeList(bridges) {
+  const combined = [...bridges.direct.slice(0, 4), ...bridges.alumni.slice(0, 3)];
+  if (!combined.length) return '<p class="muted">No direct connections or role-history alumni matched that organization.</p>';
+  return combined.map(b => '<div class="box between" style="margin:4px 0;padding:10px 12px"><div>' + person(b.row[0], b.index) + '<small style="margin-left:42px">' + esc(b.row[2] || 'Role unlisted') + ' · ' + esc(b.relation) + ' · Signal ' + b.score + '</small></div><div class="row tight">' + B('Brief', 'meetingBrief', 'bare', b.index) + B('Track', 'track', 'bare', b.index) + '</div></div>').join('');
 }
 
 function feedback() {
@@ -588,14 +680,57 @@ function inspectLog(kind) {
 }
 
 function controls() {
-  modal('Data & privacy', '<p>' + esc(net.mode) + ' · ' + num(net.rows.length) + ' records · ' + day(net.date) + '</p><div class="box"><h3>Local storage</h3><p>Imports stay in memory by default. Choosing Remember stores an unencrypted copy in this browser, including notes and any imported emails.</p>' +
-    B(remember ? 'Stop saving & remove browser copy' : 'Remember on this device', 'remember') +
-    '<small>Feedback and activity have separate controls. Removing browser storage does not erase files on disk.</small></div>' +
+  modal('Data & privacy', '<p>' + esc(net.mode) + ' · ' + num(net.rows.length) + ' records · ' + day(net.date) + '</p><div class="box stack"><h3>Browser persistence (IndexedDB)</h3><p>Imports stay in memory by default. Choose unencrypted IndexedDB for convenience, or lock your workspace in IndexedDB with AES-GCM encryption.</p>' +
+    '<div class="row" style="flex-wrap:wrap">' +
+    B(rememberMode === 'idb' ? 'Stop saving & wipe browser copy' : 'Save in IndexedDB (unencrypted)', 'remember') +
+    B(rememberMode === 'locked' ? 'Re-lock / change passphrase' : 'Lock workspace with passphrase', 'lockBrowserVaultPrompt', 'primary') +
+    (hasLockedVault && rememberMode !== 'locked' ? B('Unlock saved vault', 'unlockBrowserVaultPrompt', 'primary') : '') +
+    (rememberMode === 'locked' ? B('Wipe browser vault', 'wipeBrowserStorage') : '') +
+    '</div><small>Feedback and activity have separate controls. Removing browser storage does not erase exported backup files.</small></div>' +
     '<div class="actions">' + B('Encrypted Vault (.signal-enc.json)', 'vaultPrompt', 'primary') + B('Plain JSON backup', 'backup') + B('Open file', 'import') + (backup ? B('Undo last import', 'undo') : '') + B('Reset workspace', 'resetWorkspace') + '</div>' +
     '<p>Encrypted Vaults use Web Crypto PBKDF2-SHA256 + AES-GCM locally with your passphrase so sensitive notes and emails stay protected at rest.</p>' +
     '<h3>Coverage</h3><p>' + net.rows.filter(r => r[7]).length + ' shared emails · ' + net.rows.filter(r => !r[0]).length + ' unnamed connections. No data is inferred from external sources.</p>' +
     (net.categories.length ? '<div class="box"><h3>Last archive</h3>' + net.categories.map(x => '<div class="between"><span>' + esc(x.name) + '</span><span class="number">' + esc(x.count) + '</span></div>').join('') + '</div>' + net.insights.map(x => '<p>' + esc(x) + '</p>').join('') : '') +
     B('Manage activity, reviews & diagnostics', 'openFeedback', 'bare'));
+}
+
+function lockBrowserVaultPrompt() {
+  modal('Lock browser workspace (AES-GCM)', '<p>Encrypt your current directory, outreach pipeline, notes, and snapshot history inside IndexedDB so nothing sits in plaintext in your browser.</p>' +
+    field('Passphrase (6+ characters)', 'idbPass1', '', 'password') +
+    field('Confirm passphrase', 'idbPass2', '', 'password') +
+    '<div class="actions">' + B('Encrypt & store in IndexedDB', 'lockBrowserVault', 'primary') + B('Back', 'sources') + '</div>');
+}
+
+function unlockBrowserVaultPrompt() {
+  modal('Unlock saved browser vault', '<p>Enter the passphrase for your AES-GCM encrypted workspace stored in IndexedDB.</p>' +
+    field('Passphrase', 'idbUnlockPass', '', 'password') +
+    '<div class="actions">' + B('Unlock workspace', 'unlockBrowserVault', 'primary') + B('Cancel', 'close') + '</div>');
+}
+
+function openMeetingBrief(idx) {
+  const row = net.rows[idx];
+  if (!row) return;
+  const brief = buildMeetingBrief(row, idx, net.rows, net.contacts, today());
+  modal('Meeting prep brief · ' + row[0],
+    '<p>Pre-call context assembled locally on this device.</p>' +
+    '<pre class="brief-pre" id="briefPre">' + esc(brief.markdown) + '</pre>' +
+    '<div class="actions">' + B('Copy Markdown brief', 'copyBrief', 'primary') + B('Print / Save PDF', 'printBrief') + B('Close', 'close') + '</div>', true);
+}
+
+function shortcutsModal() {
+  const rows = [
+    ['Command palette', '⌘K / Ctrl+K'],
+    ['Search directory', '/'],
+    ['Close active modal', 'Esc'],
+    ['Next / Prev row (People)', 'J / K or ↓ / ↑'],
+    ['Toggle VIP star on row', 'S'],
+    ['Track outreach on row', 'O'],
+    ['Open Contact Inspector', 'Enter / I'],
+    ['Show this guide', '?']
+  ];
+  modal('Keyboard shortcuts', '<p>Navigate Signal Network rapidly without touching the mouse.</p><div class="kbd-grid">' +
+    rows.map(([lbl, keycap]) => '<div class="kbd-item"><span>' + esc(lbl) + '</span><span class="kbd">' + esc(keycap) + '</span></div>').join('') +
+    '</div>');
 }
 
 function vaultPrompt() {
@@ -660,9 +795,20 @@ function readBackup(text, email) {
   if (x.format !== 'signal-1' || !Array.isArray(x.rows) || !Array.isArray(x.contacts)) throw Error('Choose a Signal network backup.');
   const contacts = x.contacts.map(c => {
     if (typeof c.name !== 'string' || typeof c.date !== 'string' || !statuses.includes(c.status)) throw Error('Invalid outreach record.');
-    return { name: c.name, date: c.date, due: String(c.due || ''), company: String(c.company || ''), title: String(c.title || ''), status: c.status, fee: String(c.fee || 'Unknown'), note: String(c.note || ''), url: maskLink(c.url) };
+    return {
+      name: c.name, date: c.date, due: String(c.due || ''), company: String(c.company || ''),
+      title: String(c.title || ''), status: c.status, fee: String(c.fee || 'Unknown'),
+      note: String(c.note || ''), url: maskLink(c.url),
+      cadenceDays: Number(c.cadenceDays) || 0,
+      touchpoints: Array.isArray(c.touchpoints) ? c.touchpoints : []
+    };
   });
-  return { rows: x.rows.map(r => rowFromBackup(r, email)), contacts, restore: true, categories: [], insights: [] };
+  return {
+    rows: x.rows.map(r => rowFromBackup(r, email)),
+    contacts,
+    snapshots: Array.isArray(x.snapshots) ? x.snapshots : [],
+    restore: true, categories: [], insights: []
+  };
 }
 
 function promptVaultDecrypt(text, includeEmail) {
@@ -773,6 +919,15 @@ async function scanAuthorizedFolder(pickNew = false) {
 function preview(source) {
   if (source.rows.length > 100000) throw Error('Use a file with fewer than 100,000 contacts.');
   if (!source.rows.length) throw Error('No readable connections were returned.');
+  if (Array.isArray(source.messageStats)) {
+    source.rows.forEach((r, idx) => {
+      const ms = source.messageStats[idx];
+      if (!ms) return;
+      const meta = ensureMeta(r);
+      meta.firstMsgAt = ms.first || meta.firstMsgAt;
+      meta.lastMsgAt = ms.last || meta.lastMsgAt;
+    });
+  }
   const old = net.mode === 'Demo' || source.restore ? [] : net.rows;
   const plan = source.restore || !old.length
     ? { rows: source.rows.map(r => classify(r)), added: source.rows.length, matched: 0, filled: Array(8).fill(0), pendingMatches: [], conflicts: [] }
@@ -792,6 +947,7 @@ function preview(source) {
 function applyImport() {
   const { source, plan } = pending;
   const dStr = today();
+  const prevRows = net.mode === 'Demo' ? [] : net.rows;
   for (const [k, c] of plan.conflicts.entries()) {
     if ($('replace' + k)?.checked) applyConflict(plan.rows, c, dStr);
   }
@@ -801,12 +957,18 @@ function applyImport() {
     else if (x !== '') plan.join(+x, m.r);
   }
   if (source.pendingDigests) folderDigests = source.pendingDigests;
+  const nextRows = plan.rows.map(classify);
+  const snapshots = Array.isArray(source.snapshots) ? source.snapshots.slice(0, 12) : (Array.isArray(net.snapshots) ? net.snapshots.slice(0, 12) : []);
+  if (prevRows.length && !source.restore) {
+    snapshots.unshift(computeSnapshotDiff(prevRows, nextRows, dStr));
+  }
   backup = net;
   net = {
-    rows: plan.rows.map(classify),
+    rows: nextRows,
     contacts: source.contacts ?? (net.mode === 'Demo' ? [] : net.contacts),
     categories: source.categories || net.categories,
     insights: source.insights || net.insights,
+    snapshots: snapshots.slice(0, 12),
     mode: 'Local',
     date: dStr
   };
@@ -924,11 +1086,40 @@ document.addEventListener('keydown', e => {
     openPalette();
     return;
   }
-  if (e.key === '/' && !dialog.open && !e.target.matches('input,textarea,select')) {
+  if (dialog.open || e.target.matches('input,textarea,select')) return;
+  if (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash'))) {
+    e.preventDefault();
+    shortcutsModal();
+    return;
+  }
+  if (e.key === '/') {
     e.preventDefault();
     clearFilters();
     go('people');
     setTimeout(() => $('search')?.focus(), 60);
+    return;
+  }
+  if (page === 'people') {
+    const pageRows = filtered().slice(offset, offset + 25);
+    if (!pageRows.length) return;
+    if (e.key === 'j' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (document.activeElement?.matches('a,button')) document.activeElement.blur();
+      focusedRowPos = Math.min(pageRows.length - 1, focusedRowPos + 1);
+      showRows();
+      $('results')?.querySelector('tr.kbd-focus .person')?.focus();
+    } else if (e.key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (document.activeElement?.matches('a,button')) document.activeElement.blur();
+      focusedRowPos = Math.max(0, focusedRowPos <= 0 ? 0 : focusedRowPos - 1);
+      showRows();
+      $('results')?.querySelector('tr.kbd-focus .person')?.focus();
+    } else if (focusedRowPos >= 0 && pageRows[focusedRowPos]) {
+      const idx = pageRows[focusedRowPos][1];
+      if (e.key === 'Enter' || e.key.toLowerCase() === 'i') { e.preventDefault(); detail(idx); }
+      else if (e.key.toLowerCase() === 's') { e.preventDefault(); actions.toggleStar(idx); $('results')?.querySelector('tr.kbd-focus .person')?.focus(); }
+      else if (e.key.toLowerCase() === 'o') { e.preventDefault(); actions.track(idx); }
+    }
   }
 });
 
@@ -952,6 +1143,41 @@ const actions = {
   },
   mapMode: v => { mapMode = v; overview(); track('Switch map mode'); },
   toggleMapMotion: () => { mapAnimate = !mapAnimate; overview(); },
+  mapZoom: v => {
+    if (!mapHandle) return;
+    if (v === 'reset') mapHandle.resetView();
+    else mapHandle.zoomBy(Number(v) || 1);
+  },
+  shortcutsModal,
+  meetingBrief: v => openMeetingBrief(Number(v)),
+  copyBrief: async () => {
+    try { await navigator.clipboard.writeText($('briefPre')?.textContent || ''); toast('Meeting brief copied as Markdown.'); }
+    catch { fail('Clipboard access unavailable.'); }
+  },
+  printBrief: () => window.print(),
+  setBridge: v => { bridgeQuery = v; insightsView(); },
+  goalDelta: v => {
+    weeklyGoal = Math.max(1, Math.min(50, weeklyGoal + Number(v)));
+    disk.put('weeklyGoal', weeklyGoal);
+    outreach();
+  },
+  logTouchpoint: v => {
+    const idx = Number(v), c = net.contacts[idx];
+    if (!c) return;
+    const kind = $('tpKind')?.value || 'Check-in';
+    const note = $('tpNote')?.value?.trim() || '';
+    if (!Array.isArray(c.touchpoints)) c.touchpoints = [];
+    c.touchpoints.unshift({ at: today(), kind, note });
+    c.date = today();
+    const cad = Number($('cadence')?.value ?? c.cadenceDays ?? 0);
+    c.cadenceDays = cad;
+    if (cad > 0) c.due = later(cad);
+    save();
+    track('Log touchpoint');
+    if (page === 'outreach') outreach();
+    edit(idx);
+    toast(cad > 0 ? 'Touchpoint logged · Next follow-up set +' + cad + 'd.' : 'Touchpoint logged.');
+  },
   goInsights: () => go('insights'),
   dueTriage: () => { statusFilter = 'Due'; outreachView = 'table'; go('outreach'); },
   notifyDue: async () => {
@@ -998,7 +1224,8 @@ const actions = {
     meta.starred = !meta.starred;
     save();
     track('Toggle VIP');
-    render();
+    if (page === 'people') showRows();
+    else render();
   },
   addChipTag: v => {
     const inp = $('pTags');
@@ -1133,7 +1360,7 @@ const actions = {
   exportVault: async () => {
     const p1 = $('vaultPass1')?.value || '', p2 = $('vaultPass2')?.value || '';
     if (p1 !== p2) return fail('Passphrases do not match.');
-    const cipher = await encryptVault({ format: 'signal-1', rows: net.rows, contacts: net.contacts }, p1);
+    const cipher = await encryptVault({ format: 'signal-1', rows: net.rows, contacts: net.contacts, snapshots: net.snapshots || [] }, p1);
     download('signal-vault-' + today() + '.signal-enc.json', cipher);
     dialog.close();
     toast('Encrypted vault downloaded.');
@@ -1144,12 +1371,62 @@ const actions = {
     const includeEmail = dialog.dataset.includeEmail === '1';
     preview(readBackup(JSON.stringify(decrypted), includeEmail));
   },
-  remember: () => {
-    remember = !remember;
-    if (!remember) disk.clear('data');
-    save();
+  remember: async () => {
+    if (rememberMode === 'idb') {
+      rememberMode = 'memory';
+      await SignalStorage.clear(key);
+    } else {
+      rememberMode = 'idb';
+      lockedPassphrase = '';
+      await save();
+    }
     render();
     controls();
+  },
+  lockBrowserVaultPrompt,
+  lockBrowserVault: async () => {
+    const p1 = $('idbPass1')?.value || '', p2 = $('idbPass2')?.value || '';
+    if (p1 !== p2) return fail('Passphrases do not match.');
+    await SignalStorage.saveLocked(key, { format: 'signal-1', ...net, folderDigests }, p1);
+    rememberMode = 'locked';
+    lockedPassphrase = p1;
+    hasLockedVault = true;
+    dialog.close();
+    render();
+    toast('Workspace encrypted and stored in IndexedDB.');
+  },
+  unlockBrowserVaultPrompt,
+  unlockBrowserVault: async () => {
+    const pass = $('idbUnlockPass')?.value || '';
+    const decrypted = await SignalStorage.unlock(key, pass);
+    const loaded = readBackup(JSON.stringify({ format: 'signal-1', ...decrypted }), true);
+    net = {
+      rows: loaded.rows,
+      contacts: loaded.contacts,
+      snapshots: loaded.snapshots || [],
+      categories: decrypted.categories || [],
+      insights: decrypted.insights || [],
+      mode: decrypted.mode || 'Local',
+      date: decrypted.date || today()
+    };
+    if (decrypted.folderDigests) folderDigests = decrypted.folderDigests;
+    rememberMode = 'locked';
+    lockedPassphrase = pass;
+    hasLockedVault = true;
+    clearFilters();
+    dialog.close();
+    render();
+    toast('Encrypted workspace unlocked.');
+  },
+  wipeBrowserStorage: async () => {
+    if (confirm('Remove the saved browser copy from IndexedDB?')) {
+      rememberMode = 'memory';
+      lockedPassphrase = '';
+      hasLockedVault = false;
+      await SignalStorage.clear(key);
+      render();
+      controls();
+    }
   },
   undo: () => {
     if (backup && confirm('Restore the previous snapshot? Changes since import will be lost.')) {
@@ -1159,20 +1436,22 @@ const actions = {
       update('Undo import');
     }
   },
-  resetWorkspace: () => {
+  resetWorkspace: async () => {
     if (confirm('Remove workspace changes and return to the original data? Export a backup first.')) {
       net = structuredClone(window.privateSeed || sampleNetwork());
       net.rows.forEach(classify);
       backup = null;
       folderDigests = {};
       dirHandle = null;
-      disk.clear('data');
-      remember = false;
+      rememberMode = 'memory';
+      lockedPassphrase = '';
+      hasLockedVault = false;
+      await SignalStorage.clear(key);
       clearFilters();
       update('Reset workspace');
     }
   },
-  backup: () => download('signal-private-' + today() + '.json', JSON.stringify({ format: 'signal-1', rows: net.rows, contacts: net.contacts })),
+  backup: () => download('signal-private-' + today() + '.json', JSON.stringify({ format: 'signal-1', rows: net.rows, contacts: net.contacts, snapshots: net.snapshots || [] })),
   export: () => {
     download('signal-directory.csv', NetworkCSV.stringify([['Name', 'Company', 'Position', 'Connected On', 'URL', 'Messages'], ...filtered().map(([r]) => r.slice(0, 6))]), 'text/csv');
     track('Export directory');
@@ -1199,6 +1478,24 @@ document.addEventListener('click', async e => {
 window.addEventListener('hashchange', () => { clearFilters(); openPage(); });
 net.rows.forEach(classify);
 openPage();
+if (window.SignalStorage) {
+  SignalStorage.load(key).then(rec => {
+    if (!rec) return;
+    if (rec.locked) {
+      hasLockedVault = true;
+      render();
+    } else if (rec.data && Array.isArray(rec.data.rows)) {
+      net = rec.data;
+      net.rows.forEach(classify);
+      if (net.folderDigests) folderDigests = net.folderDigests;
+      rememberMode = 'idb';
+      render();
+    }
+  }).catch(() => {});
+}
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
 if (location.search.includes('linked=')) {
   intake();
   $('error').textContent = location.search.includes('linked=1') ? 'LinkedIn authorization complete.' : 'LinkedIn authorization was not completed.';

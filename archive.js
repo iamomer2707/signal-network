@@ -117,10 +117,11 @@
   }
 
   // Count complete records (including multiline quoted fields). Only decode
-  // participant URL columns in messages; discard all other payloads as bytes.
-  function countRecords(bytes, participants, isContacts = false) {
+  // participant URL columns and YYYY-MM-DD date prefixes in messages; discard all other payloads as bytes.
+  function countRecords(bytes, participants, isContacts = false, msgDates = null) {
     let start = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191 ? 3 : 0;
     let quoted = false, nonempty = false, column = 0, header = true, count = 0;
+    let dateCol = -1, rowDate = '';
     const wanted = new Set(), matched = new Set();
     for (let i = start; i <= bytes.length; i++) {
       // Bound CSV field and column costs before handing text to the contact parser.
@@ -132,11 +133,15 @@
       }
       if (ch > 32) nonempty = true;
       if (quoted || (i < bytes.length && ch !== 10 && ch !== 13 && ch !== 44)) continue;
-      if (participants && (header || wanted.has(column)) && i > start) {
+      if (participants && (header || wanted.has(column) || column === dateCol) && i > start) {
         if (i - start > MiB) tooLarge();
         const cell = utf8.decode(bytes.subarray(start, i)).trim().replace(/^"|"$/g, '');
         if (header) {
           if (/^(sender|recipient) profile urls?$/i.test(cell)) wanted.add(column);
+          else if (msgDates && /^date$/i.test(cell)) dateCol = column;
+        } else if (column === dateCol) {
+          const m = /^(\d{4}-\d{2}-\d{2})/.exec(cell);
+          if (m) rowDate = m[1];
         } else {
           for (const match of cell.matchAll(/https?:\/\/(?:(?:www|[a-z]{2})\.)?linkedin\.com\/in\/([^\s/?#,;"]+)/gi)) {
             const key = slug(match[1]);
@@ -148,11 +153,20 @@
       if (ch === 44) { column++; continue; }
       if (nonempty && !header) {
         count++;
-        for (const key of matched) participants.set(key, participants.get(key) + 1);
+        for (const key of matched) {
+          participants.set(key, participants.get(key) + 1);
+          if (msgDates && rowDate) {
+            const cur = msgDates.get(key) || { first: rowDate, last: rowDate };
+            if (rowDate < cur.first) cur.first = rowDate;
+            if (rowDate > cur.last) cur.last = rowDate;
+            msgDates.set(key, cur);
+          }
+        }
       }
       if (nonempty) header = false;
       nonempty = false;
       column = 0;
+      rowDate = '';
       matched.clear();
     }
     if (quoted) invalid();
@@ -196,18 +210,28 @@
       }
     }
     const counts = new Map([['Connections', rows.length]]);
+    const msgDates = new Map();
     for (const e of entries) {
       if (e.key === 'connections') continue;
       const label = labels.get(e.key) || 'Other records';
-      const count = countRecords(await unpack(file, e), e.key === 'messages' ? participants : null);
+      const count = countRecords(
+        await unpack(file, e),
+        e.key === 'messages' ? participants : null,
+        false,
+        e.key === 'messages' ? msgDates : null
+      );
       counts.set(label, (counts.get(label) || 0) + count);
     }
     let linked = 0, active = 0;
-    for (const row of rows) {
+    const messageStats = new Array(rows.length).fill(null);
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx];
       if (!row[4]) continue;
       linked++;
-      row[5] = participants.get(slug(row[4].split('/').pop())) || 0;
+      const key = slug(row[4].split('/').pop());
+      row[5] = participants.get(key) || 0;
       if (row[5]) active++;
+      if (msgDates.has(key)) messageStats[idx] = msgDates.get(key);
     }
     const insights = [
       linked + ' of ' + rows.length + ' connections have a usable profile link.',
@@ -215,7 +239,7 @@
     ];
     if (counts.has('Messages')) insights.push(active + ' connections matched a sender or recipient in the message archive, including group chats.');
     if (counts.has('Job applications')) insights.push(counts.get('Job applications') + ' application records appear in the archive.');
-    return { rows, categories: Array.from(counts, ([name, count]) => ({ name, count })), insights };
+    return { rows, categories: Array.from(counts, ([name, count]) => ({ name, count })), insights, messageStats };
   }
 
   // Return display labels only. The index, never the truncated path, selects a CSV.

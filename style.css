@@ -281,6 +281,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--mono)}
 }
 .audit-card:hover{border-color:var(--mint);background:#102030}
 .timeline-item{padding:8px 10px;border-left:2px solid var(--mint);background:#08121e;border-radius:0 8px 8px 0}
+.map-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0}
+.map-bar input{flex:1;min-width:150px;padding:6px 10px;font-size:12.5px}
+.map-zoom button{padding:5px 9px;font-size:12px}
+tr.kbd-focus td{background:rgba(56,189,248,.14);box-shadow:inset 0 1px 0 rgba(56,189,248,.35),inset 0 -1px 0 rgba(56,189,248,.35)}
+.goal-pill{display:inline-flex;align-items:center;gap:10px;padding:7px 12px;border-radius:10px;border:1px solid var(--edge);background:#091320}
+.brief-pre{background:#08111d;border:1px solid var(--edge);border-radius:10px;padding:14px;font:12.5px/1.6 var(--mono);color:#dcebf8;white-space:pre-wrap}
+.kbd-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.kbd-item{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--edge);border-radius:8px;background:#08111d}
+
+@media print{
+  body{background:#fff;color:#000}
+  header,footer,#main,#notice,dialog .actions,dialog [data-do="close"]{display:none !important}
+  dialog{position:static;border:0;box-shadow:none;background:#fff;color:#000;max-height:none;width:100%}
+  .brief-pre{border:1px solid #ccc;background:#fff;color:#000}
+}
 
 @media(prefers-reduced-motion:reduce){
   .dot{animation:none}

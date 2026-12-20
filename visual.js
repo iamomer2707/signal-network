@@ -3,7 +3,7 @@
   'use strict';
 
   function mount(container, opts) {
-    if (!container) return { destroy() {} };
+    if (!container) return { destroy() {}, setSpotlight() {}, zoomBy() {}, resetView() {} };
     const {
       rows = [],
       contacts = [],
@@ -11,6 +11,7 @@
       colors = [],
       mode = 'clusters',
       animate = true,
+      spotlight = '',
       todayStr = new Date().toISOString().slice(0, 10),
       accent = '#38bdf8',
       onGroup = () => {},
@@ -24,7 +25,10 @@
     const ctx = canvas.getContext('2d');
     let width = 640, height = 320, dpr = Math.min(2, window.devicePixelRatio || 1);
     let hovered = null, raf = 0, destroyed = false, start = performance.now();
+    let spot = String(spotlight || '').trim().toLowerCase();
+    const view = { scale: 1, tx: 0, ty: 0 };
     const pointer = { x: -9999, y: -9999 };
+    const drag = { active: false, moved: 0, lastX: 0, lastY: 0 };
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
     const isAnimated = animate && !reduceMotion;
 
@@ -33,6 +37,11 @@
     function prng(seedInit) {
       let s = seedInit || 137;
       return () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    }
+
+    function rowMatchesSpot(r, q) {
+      const tags = Array.isArray(r[8]?.tags) ? r[8].tags.join(' ') : '';
+      return [r[0], r[1], r[2], tags].join(' ').toLowerCase().includes(q);
     }
 
     function buildScene() {
@@ -45,9 +54,10 @@
         const compMap = new Map();
         for (const r of rows) {
           if (!r[1]) continue;
-          const cur = compMap.get(r[1]) || { name: r[1], count: 0, msgs: 0 };
+          const cur = compMap.get(r[1]) || { name: r[1], count: 0, msgs: 0, members: [] };
           cur.count++;
           if (r[5] > 0) cur.msgs++;
+          cur.members.push(r);
           compMap.set(r[1], cur);
         }
         const top = [...compMap.values()].sort((a, b) => b.count - a.count).slice(0, 8);
@@ -68,6 +78,7 @@
             label: c.name,
             count: c.count,
             msgs: c.msgs,
+            members: c.members,
             share: rows.length ? Math.round((c.count / rows.length) * 100) : 0,
             color: colors[idx % colors.length] || accent,
             x: hx, y: hy, radius, dots, phase: rand() * 6.28
@@ -103,7 +114,6 @@
         return { kind: 'outreach', cx, cy, rx, ry, nodes };
       }
 
-      // Default: role clusters (omit empty 'Other' hub when all records classify into specific clusters)
       const activeGroups = groups.filter(g => g !== 'Other' || rows.some(r => (r[6] || []).includes('Other')));
       const hubs = activeGroups.map((g, idx) => {
         const angle = (idx / Math.max(1, activeGroups.length)) * Math.PI * 2 - Math.PI / 2;
@@ -128,6 +138,7 @@
           kind: 'group',
           label: g,
           count,
+          members: memberRows,
           share: rows.length ? Math.round((count / rows.length) * 100) : 0,
           activeMsgs: memberRows.filter(r => r[5] > 0).length,
           color: colors[(origIdx >= 0 ? origIdx : idx) % colors.length] || accent,
@@ -138,6 +149,21 @@
     }
 
     let scene = buildScene();
+
+    function spotState(target) {
+      if (!spot) return { active: false, matched: true, count: 0 };
+      if (target.kind === 'group') {
+        const hitCount = target.members.filter(r => rowMatchesSpot(r, spot)).length;
+        return { active: true, matched: target.label.toLowerCase().includes(spot) || hitCount > 0, count: hitCount };
+      }
+      if (target.kind === 'company') {
+        const hitCount = target.members.filter(r => rowMatchesSpot(r, spot)).length;
+        return { active: true, matched: target.label.toLowerCase().includes(spot) || hitCount > 0, count: hitCount };
+      }
+      const c = target.contact;
+      const matched = [c.name, c.company, c.title, c.status, c.note].join(' ').toLowerCase().includes(spot);
+      return { active: true, matched, count: matched ? 1 : 0 };
+    }
 
     function resize() {
       const rect = container.getBoundingClientRect();
@@ -151,8 +177,9 @@
       draw(performance.now());
     }
 
-    function pill(x, y, text, subColor, active) {
+    function pill(x, y, text, subColor, active, dimAlpha = 1) {
       ctx.save();
+      ctx.globalAlpha = dimAlpha;
       ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       const padX = 10, w = Math.min(168, ctx.measureText(text).width + padX * 2), h = 25;
       const left = Math.max(6, Math.min(width - w - 6, x - w / 2));
@@ -254,6 +281,11 @@
       ctx.save();
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, width, height);
+
+      ctx.translate(width / 2 + view.tx, height / 2 + view.ty);
+      ctx.scale(view.scale, view.scale);
+      ctx.translate(-width / 2, -height / 2);
+
       drawRadarBackdrop(t);
       hitTargets = [];
 
@@ -261,13 +293,15 @@
         const { cx, cy, hubs } = scene;
         for (const hub of hubs) {
           const isHov = hovered?.label === hub.label;
+          const sp = spotState(hub);
+          const dim = sp.active && !sp.matched ? 0.18 : 1;
           const ox = hub.x + (isAnimated ? Math.cos(t * 0.7 + hub.phase) * 3 : 0);
           const oy = hub.y + (isAnimated ? Math.sin(t * 0.8 + hub.phase) * 3 : 0);
 
           ctx.save();
           ctx.strokeStyle = hub.color;
-          ctx.globalAlpha = isHov ? 0.85 : 0.28;
-          ctx.lineWidth = isHov ? 1.8 : 1;
+          ctx.globalAlpha = (isHov ? 0.85 : 0.28) * dim;
+          ctx.lineWidth = isHov || (sp.active && sp.matched) ? 1.8 : 1;
           ctx.setLineDash([4, 5]);
           ctx.beginPath();
           ctx.moveTo(cx, cy);
@@ -280,20 +314,21 @@
             const px = ox + Math.cos(ang) * d.dist;
             const py = oy + Math.sin(ang) * d.dist * 0.72;
             ctx.fillStyle = hub.color;
-            ctx.globalAlpha = isHov ? 0.92 : 0.52;
+            ctx.globalAlpha = (isHov ? 0.92 : 0.52) * dim;
             ctx.beginPath();
             ctx.arc(px, py, d.size, 0, Math.PI * 2);
             ctx.fill();
           }
 
-          ctx.globalAlpha = isHov ? 0.35 : 0.16;
+          ctx.globalAlpha = (isHov ? 0.35 : 0.16) * dim;
           ctx.fillStyle = hub.color;
           ctx.beginPath();
           ctx.arc(ox, oy, hub.radius, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
 
-          const box = pill(ox, oy, hub.label + ' · ' + hub.count, hub.color, isHov);
+          const suffix = sp.active && sp.count ? ' (' + sp.count + ')' : '';
+          const box = pill(ox, oy, hub.label + ' · ' + hub.count + suffix, hub.color, isHov || (sp.active && sp.matched), dim);
           hitTargets.push({ ...box, data: hub });
         }
         drawCore(t, String(rows.length), 'ORBIT HUBS');
@@ -301,19 +336,21 @@
         const { cx, cy, nodes } = scene;
         for (const node of nodes) {
           const isHov = hovered?.index === node.index;
+          const sp = spotState(node);
+          const dim = sp.active && !sp.matched ? 0.16 : 1;
           const nx = node.x + (isAnimated ? Math.sin(t + node.phase) * 2.2 : 0);
           const ny = node.y + (isAnimated ? Math.cos(t * 0.9 + node.phase) * 2.2 : 0);
 
           ctx.save();
           ctx.strokeStyle = node.color;
-          ctx.globalAlpha = isHov ? 0.8 : 0.24;
+          ctx.globalAlpha = (isHov ? 0.8 : 0.24) * dim;
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(cx, cy);
           ctx.lineTo(nx, ny);
           ctx.stroke();
 
-          if (node.due) {
+          if (node.due && dim > 0.5) {
             const pulse = isAnimated ? ((t * 1.4 + node.phase) % 1) : 0.5;
             ctx.globalAlpha = (1 - pulse) * 0.65;
             ctx.strokeStyle = '#fbbf24';
@@ -323,12 +360,12 @@
             ctx.stroke();
           }
 
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = dim;
           ctx.fillStyle = node.color;
           ctx.beginPath();
           ctx.arc(nx, ny, isHov ? node.radius + 2.5 : node.radius, 0, Math.PI * 2);
           ctx.fill();
-          if (isHov) {
+          if (isHov || (sp.active && sp.matched)) {
             ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 1.5;
             ctx.stroke();
@@ -343,13 +380,15 @@
         const { cx, cy, hubs } = scene;
         for (const hub of hubs) {
           const isHov = hovered?.label === hub.label;
+          const sp = spotState(hub);
+          const dim = sp.active && !sp.matched ? 0.18 : 1;
           const ox = hub.x + (isAnimated ? Math.sin(t * 0.65 + hub.phase) * 3 : 0);
           const oy = hub.y + (isAnimated ? Math.cos(t * 0.55 + hub.phase) * 2.5 : 0);
 
           ctx.save();
           ctx.strokeStyle = hub.color;
-          ctx.globalAlpha = isHov ? 0.9 : 0.42;
-          ctx.lineWidth = isHov ? 2 : 1.1;
+          ctx.globalAlpha = (isHov ? 0.9 : 0.42) * dim;
+          ctx.lineWidth = isHov || (sp.active && sp.matched) ? 2 : 1.1;
           ctx.setLineDash([3, 5]);
           ctx.beginPath();
           ctx.moveTo(cx, cy);
@@ -363,7 +402,7 @@
             const jy = oy + d.dy + (isAnimated ? Math.cos(t * 0.95 + d.phase) * 1.8 : 0);
             const prev = pts[pts.length - 1];
             ctx.strokeStyle = hub.color;
-            ctx.globalAlpha = isHov ? 0.36 : 0.14;
+            ctx.globalAlpha = (isHov ? 0.36 : 0.14) * dim;
             ctx.lineWidth = 0.75;
             ctx.beginPath();
             ctx.moveTo(jx, jy);
@@ -371,7 +410,7 @@
             ctx.stroke();
 
             ctx.fillStyle = hub.color;
-            ctx.globalAlpha = isHov ? 0.95 : d.alpha;
+            ctx.globalAlpha = (isHov ? 0.95 : d.alpha) * dim;
             ctx.beginPath();
             ctx.arc(jx, jy, isHov ? d.size * 1.25 : d.size, 0, Math.PI * 2);
             ctx.fill();
@@ -379,10 +418,11 @@
           }
           ctx.restore();
 
-          const box = pill(ox, oy, hub.label + ' · ' + hub.count, hub.color, isHov);
+          const suffix = sp.active && sp.count ? ' (' + sp.count + ')' : '';
+          const box = pill(ox, oy, hub.label + ' · ' + hub.count + suffix, hub.color, isHov || (sp.active && sp.matched), dim);
           hitTargets.push({ ...box, data: hub });
         }
-        drawCore(t, rows.length.toLocaleString('en-US'), 'PEOPLE');
+        drawCore(t, rows.length.toLocaleString('en-US'), spot ? 'FILTERED' : 'PEOPLE');
       }
 
       ctx.restore();
@@ -391,8 +431,10 @@
 
     function hitAt(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
-      const x = clientX - rect.left, y = clientY - rect.top;
-      pointer.x = x; pointer.y = y;
+      const sx = clientX - rect.left, sy = clientY - rect.top;
+      pointer.x = sx; pointer.y = sy;
+      const x = (sx - width / 2 - view.tx) / view.scale + width / 2;
+      const y = (sy - height / 2 - view.ty) / view.scale + height / 2;
       for (let i = hitTargets.length - 1; i >= 0; i--) {
         const b = hitTargets[i];
         if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b.data;
@@ -403,7 +445,7 @@
     function updateTooltip(target) {
       if (!target) {
         tip.hidden = true;
-        canvas.style.cursor = 'default';
+        canvas.style.cursor = drag.active ? 'grabbing' : 'grab';
         return;
       }
       canvas.style.cursor = 'pointer';
@@ -432,30 +474,60 @@
       tip.style.top = top + 'px';
     }
 
+    const onDown = e => {
+      if (e.button !== 0) return;
+      drag.active = true;
+      drag.moved = 0;
+      drag.lastX = e.clientX;
+      drag.lastY = e.clientY;
+    };
     const onMove = e => {
+      if (drag.active) {
+        const dx = e.clientX - drag.lastX, dy = e.clientY - drag.lastY;
+        drag.moved += Math.hypot(dx, dy);
+        drag.lastX = e.clientX;
+        drag.lastY = e.clientY;
+        if (drag.moved > 3) {
+          view.tx = Math.max(-width * 0.45, Math.min(width * 0.45, view.tx + dx));
+          view.ty = Math.max(-height * 0.45, Math.min(height * 0.45, view.ty + dy));
+          if (!isAnimated) draw(performance.now());
+        }
+      }
       const target = hitAt(e.clientX, e.clientY);
       const changed = target !== hovered;
       hovered = target;
       updateTooltip(target);
       if (changed && !isAnimated) draw(performance.now());
     };
+    const onUp = () => { drag.active = false; };
     const onLeave = () => {
+      drag.active = false;
       hovered = null;
       tip.hidden = true;
-      canvas.style.cursor = 'default';
+      canvas.style.cursor = 'grab';
       if (!isAnimated) draw(performance.now());
     };
     const onClick = e => {
+      if (drag.moved > 5) return;
       const target = hitAt(e.clientX, e.clientY);
       if (!target) return;
       if (target.kind === 'group') onGroup(target.label);
       else if (target.kind === 'company') onCompany(target.label);
       else if (target.kind === 'outreach') onOutreach(target.index);
     };
+    const onWheel = e => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      view.scale = Math.max(0.65, Math.min(2.4, view.scale * factor));
+      if (!isAnimated) draw(performance.now());
+    };
 
+    canvas.addEventListener('mousedown', onDown);
+    window.addEventListener('mouseup', onUp);
     canvas.addEventListener('mousemove', onMove);
     canvas.addEventListener('mouseleave', onLeave);
     canvas.addEventListener('click', onClick);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
     let roRaf = 0;
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
       cancelAnimationFrame(roRaf);
@@ -465,14 +537,31 @@
     resize();
 
     return {
+      setSpotlight(q) {
+        spot = String(q || '').trim().toLowerCase();
+        if (!isAnimated) draw(performance.now());
+        if (!spot) return 0;
+        return rows.filter(r => rowMatchesSpot(r, spot)).length;
+      },
+      zoomBy(factor) {
+        view.scale = Math.max(0.65, Math.min(2.4, view.scale * factor));
+        if (!isAnimated) draw(performance.now());
+      },
+      resetView() {
+        view.scale = 1; view.tx = 0; view.ty = 0;
+        if (!isAnimated) draw(performance.now());
+      },
       destroy() {
         destroyed = true;
         cancelAnimationFrame(raf);
         cancelAnimationFrame(roRaf);
         ro?.disconnect();
+        canvas.removeEventListener('mousedown', onDown);
+        window.removeEventListener('mouseup', onUp);
         canvas.removeEventListener('mousemove', onMove);
         canvas.removeEventListener('mouseleave', onLeave);
         canvas.removeEventListener('click', onClick);
+        canvas.removeEventListener('wheel', onWheel);
       }
     };
   }

@@ -14,9 +14,16 @@ const ASSETS = new Map([
   ['/', 'index.html'], ['/index.html', 'index.html'], ['/style.css', 'style.css'],
   ['/app.js', 'app.js'], ['/csv.js', 'csv.js'], ['/demo.js', 'demo.js'], ['/archive.js', 'archive.js'],
   ['/contacts.js', 'contacts.js'], ['/network.js', 'network.js'], ['/visual.js', 'visual.js'],
-  ['/privacy.html', 'privacy.html']
+  ['/storage.js', 'storage.js'], ['/sw.js', 'sw.js'], ['/manifest.webmanifest', 'manifest.webmanifest'],
+  ['/logo.png', 'logo.png'], ['/privacy.html', 'privacy.html']
 ]);
-const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
+const TYPES = {
+  html: 'text/html',
+  css: 'text/css',
+  js: 'text/javascript',
+  webmanifest: 'application/manifest+json',
+  png: 'image/png'
+};
 const nonce = () => randomBytes(32).toString('base64url');
 const error = (res, status, message) => json(res, status, { error: message });
 
@@ -38,7 +45,9 @@ function serve(res, root, asset) {
     fd = openSync(join(root, asset), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     if (!fstatSync(fd).isFile()) throw new Error('Unsupported file');
     const body = readFileSync(fd);
-    res.writeHead(200, { 'Content-Type': TYPES[asset.split('.').pop()] + '; charset=utf-8' });
+    const ext = asset.split('.').pop();
+    const mime = TYPES[ext];
+    res.writeHead(200, { 'Content-Type': ext === 'png' ? mime : mime + '; charset=utf-8' });
     res.end(body);
   } catch {
     error(res, 404, 'Asset unavailable.');

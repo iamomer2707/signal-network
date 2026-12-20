@@ -139,3 +139,61 @@ test('loads in a browser-like script context', () => {
   vm.runInContext(readFileSync(require.resolve('./network.js'), 'utf8'), sandbox);
   assert.ok(Array.isArray(sandbox.NetworkCore.GROUPS));
 });
+
+test('identifies fading warm ties, warm intro bridges, snapshot diffs, weekly progress, and meeting briefs', () => {
+  const rows = [
+    core.classify(['Ari Lane', 'Orbit Labs', 'VP Engineering', '2024-01-01', 'https://www.linkedin.com/in/ari', 9, [], '', { starred: true, lastMsgAt: '2025-06-01', note: 'Worked together on ML platform' }]),
+    core.classify(['Bea Frost', 'Vertex Cloud', 'Staff Engineer', '2024-02-01', 'https://www.linkedin.com/in/bea', 4, [], '', { history: [{ company: 'Orbit Labs', title: 'Senior Engineer', at: '2025-01-01' }], lastMsgAt: '2026-12-01' }])
+  ];
+  const contacts = [
+    { name: 'Bea Frost', url: 'https://www.linkedin.com/in/bea', status: 'Sent', date: '2026-12-16', due: '2026-12-23', cadenceDays: 30, touchpoints: [{ at: '2026-12-16', kind: 'Check-in', note: 'Pinged' }, { at: '2026-12-18', kind: 'Coffee chat', note: 'Booked' }] }
+  ];
+
+  const fading = core.fadingWarmTies(rows, contacts, '2026-12-19', 180);
+  assert.equal(fading.length, 1);
+  assert.equal(fading[0].row[0], 'Ari Lane');
+
+  const bridges = core.warmBridges(rows, contacts, 'Orbit Labs', '2026-12-19');
+  assert.equal(bridges.direct.length, 1);
+  assert.equal(bridges.alumni.length, 1);
+  assert.equal(bridges.alumni[0].row[0], 'Bea Frost');
+
+  const updatedRows = [
+    core.classify(['Ari Lane', 'Helio Labs', 'CTO', '2024-01-01', 'https://www.linkedin.com/in/ari', 9, []]),
+    core.classify(['Cam Reed', 'Orbit Labs', 'Founder', '2026-12-18', 'https://www.linkedin.com/in/cam', 0, []])
+  ];
+  const diff = core.computeSnapshotDiff(rows, updatedRows, '2026-12-19');
+  assert.equal(diff.addedCount, 1);
+  assert.equal(diff.missingCount, 1);
+  assert.equal(diff.roleChanges.length, 1);
+  assert.equal(diff.roleChanges[0].newCompany, 'Helio Labs');
+
+  const weekly = core.computeWeeklyProgress(contacts, '2026-12-19', 5);
+  assert.equal(weekly.completed, 2);
+  assert.equal(weekly.pct, 40);
+
+  const brief = core.buildMeetingBrief(rows[0], 0, rows, contacts, '2026-12-19');
+  assert.match(brief.markdown, /Meeting Brief: Ari Lane/);
+  assert.match(brief.markdown, /Worked together on ML platform/);
+});
+
+test('deduplicates unnamed deactivated-member stubs idempotently on re-import', () => {
+  const baseline = [
+    core.classify(['', '', '', '2026-06-01', '', 0, []]),
+    core.classify(['', '', '', '2026-06-01', '', 0, []]),
+    core.classify(['Ari Lane', 'Orbit', 'Engineer', '2026-06-01', 'https://www.linkedin.com/in/ari', 0, []])
+  ];
+  const reimport = [
+    core.classify(['', '', '', '2026-06-01', '', 0, []]),
+    core.classify(['', '', '', '2026-06-01', '', 0, []]),
+    core.classify(['', '', '', '2026-07-01', '', 0, []]),
+    core.classify(['Ari Lane', 'Orbit', 'Engineer', '2026-06-01', 'https://www.linkedin.com/in/ari', 0, []])
+  ];
+  const plan = core.planMerge(baseline, reimport);
+  assert.equal(plan.rows.length, 4);
+  assert.equal(plan.added, 1);
+  assert.equal(plan.matched, 3);
+  const diff = core.computeSnapshotDiff(baseline, plan.rows, '2026-12-19');
+  assert.equal(diff.addedCount, 1);
+  assert.equal(diff.missingCount, 0);
+});

@@ -72,6 +72,19 @@ test('groups split files, honors quoted newlines, counts each participant once p
   assert.doesNotMatch(JSON.stringify(result), /secret|private|example.invalid/);
 });
 
+test('extracts first and last message date bounds without exposing message text', async () => {
+  const result = await read(zip([
+    ['messages.csv', 'SENDER PROFILE URL,RECIPIENT PROFILE URLS,DATE,CONTENT\n' +
+      'https://www.linkedin.com/in/alpha,https://www.linkedin.com/in/beta,2024-03-10 12:00:00 UTC,"secret message 1"\n' +
+      'https://www.linkedin.com/in/alpha,https://www.linkedin.com/in/beta,2025-11-22 08:30:00 UTC,"secret message 2"\n'],
+    contacts
+  ]));
+  assert.deepEqual(result.messageStats[0], { first: '2024-03-10', last: '2025-11-22' });
+  assert.deepEqual(result.messageStats[1], { first: '2024-03-10', last: '2025-11-22' });
+  assert.equal(result.messageStats[2], null);
+  assert.doesNotMatch(JSON.stringify(result), /secret message/);
+});
+
 test('browser global works with a stored Connections CSV and no messages', async () => {
   const context = vm.createContext({ TextDecoder, NetworkCSV: require('./csv.js') });
   vm.runInContext(readFileSync(require.resolve('./archive.js'), 'utf8'), context);

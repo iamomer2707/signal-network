@@ -1,0 +1,16 @@
+{
+  "name": "Signal Network",
+  "short_name": "Signal",
+  "description": "Local-first professional network intelligence, outreach pipeline, and archive explorer.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#040812",
+  "theme_color": "#040812",
+  "icons": [
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
