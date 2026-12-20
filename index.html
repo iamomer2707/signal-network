@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Explore your LinkedIn network, keep missing job details and plan follow-ups in a local-first dashboard. Try the sample network or open your own file.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Signal / Network dashboard</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23081321'/%3E%3Cpath d='M6 22h8l5-15 5 25 4-10h6' fill='none' stroke='%2344ffcf' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header><div class="bar wrap">
+<a class="brand" href="#overview" aria-label="Signal home"><svg width="36" height="36" viewBox="0 0 40 40" fill="none" stroke="currentColor"><path d="M20 2 36 11V29L20 38 4 29V11Z" stroke-width="2"/><path d="M3 21h9l5-10 6 18 4-8h10" stroke-width="2.6"/></svg>SIGNAL</a>
+<nav aria-label="Main navigation" id="nav"></nav>
+<button class="primary" data-do="import"><span aria-hidden="true">＋</span> Add data</button></div></header>
+<main class="wrap" id="main"></main>
+<footer class="wrap"><a href="privacy.html" target="_blank" rel="noopener">Privacy</a><span id="saveState"></span><button data-do="sources">Data &amp; privacy</button><a href="https://github.com/iamomer2707/signal-network" target="_blank" rel="noopener">GitHub ↗</a></footer>
+<dialog id="modal" aria-labelledby="modalTitle"></dialog><div id="notice" role="status"></div>
+<script src="csv.js"></script><script src="contacts.js"></script><script src="archive.js"></script><script src="demo.js"></script><script src="app.js"></script>
+</body></html>

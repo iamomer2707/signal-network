@@ -1,0 +1,26 @@
+name: Review Signal Network
+description: Share a public review or suggest a change. Never include personal data.
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: "This is public. Leave out contact details, private notes, exports and screenshots of real people."
+  - type: dropdown
+    id: rating
+    attributes:
+      label: Experience
+      options:
+        - "5 out of 5"
+        - "4 out of 5"
+        - "3 out of 5"
+        - "2 out of 5"
+        - "1 out of 5"
+        - "Suggestion only"
+    validations:
+      required: true
+  - type: textarea
+    id: review
+    attributes:
+      label: What helped you and what could improve?
+    validations:
+      required: true
