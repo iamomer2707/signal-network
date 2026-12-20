@@ -38,9 +38,9 @@ const statuses = ['Saved', 'Invitation sent', 'Sent', 'Replied', 'Meeting', 'Clo
 const fees = ['Unknown', 'No upfront fee confirmed', 'Fee requested', 'Not applicable'];
 const labels = { overview: 'Overview', people: 'People', outreach: 'Outreach', insights: 'Insights', feedback: 'Feedback' };
 const themes = [
-  { id: 'mint', label: 'Mint', accent: '#49efd0' },
-  { id: 'violet', label: 'Violet', accent: '#ba9cff' },
-  { id: 'amber', label: 'Amber', accent: '#ffbe5c' }
+  { id: 'cyan', label: 'Arc Cyan', accent: '#38bdf8' },
+  { id: 'violet', label: 'Ultraviolet', accent: '#a78bfa' },
+  { id: 'amber', label: 'Solar Amber', accent: '#fbbf24' }
 ];
 const draftTemplates = {
   'Warm reconnect': c => `Hi ${c.name.split(' ')[0]}, it’s been a while since we connected! I noticed your work${c.company ? ' at ' + c.company : ''} and would love to catch up briefly on what you’re building.`,
@@ -59,8 +59,8 @@ const disk = {
 let net = disk.get('data', null) || (window.privateSeed ? structuredClone(window.privateSeed) : sampleNetwork());
 let remember = !!disk.get('data', null);
 let reviews = disk.get('reviews', []), events = disk.get('activity', []), opt = disk.get('opt', false);
-let themeId = disk.get('theme', 'mint');
-if (!themes.some(t => t.id === themeId)) themeId = 'mint';
+let themeId = disk.get('theme', 'cyan');
+if (!themes.some(t => t.id === themeId)) themeId = 'cyan';
 let folderDigests = net.folderDigests && typeof net.folderDigests === 'object' ? { ...net.folderDigests } : {};
 let dirHandle = null;
 
@@ -73,7 +73,7 @@ const selectedRows = new Set();
 const dialog = $('modal'), main = $('main');
 
 function applyTheme() {
-  if (themeId === 'mint') delete document.documentElement.dataset.theme;
+  if (themeId === 'cyan') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = themeId;
   const active = themes.find(t => t.id === themeId) || themes[0];
   if ($('themeBtn')) $('themeBtn').textContent = 'Spectrum: ' + active.label;

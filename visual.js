@@ -12,7 +12,7 @@
       mode = 'clusters',
       animate = true,
       todayStr = new Date().toISOString().slice(0, 10),
-      accent = '#49efd0',
+      accent = '#38bdf8',
       onGroup = () => {},
       onCompany = () => {},
       onOutreach = () => {}
@@ -81,8 +81,8 @@
           ['Meeting', 0.28], ['Replied', 0.45], ['Sent', 0.62], ['Invitation sent', 0.78], ['Saved', 0.92], ['Closed', 0.96]
         ]);
         const stageColor = {
-          Meeting: '#49efd0', Replied: '#68aeff', Sent: '#b09aff',
-          'Invitation sent': '#38d9a9', Saved: '#94a9c3', Closed: '#52657b'
+          Meeting: '#38bdf8', Replied: '#818cf8', Sent: '#c084fc',
+          'Invitation sent': '#22d3ee', Saved: '#94a3b8', Closed: '#475569'
         };
         const nodes = contacts.map((c, idx) => {
           const ring = ringMap.get(c.status) ?? 0.85;
@@ -93,7 +93,7 @@
             index: idx,
             contact: c,
             due,
-            color: due ? '#ffc673' : (stageColor[c.status] || accent),
+            color: due ? '#fbbf24' : (stageColor[c.status] || accent),
             x: cx + Math.cos(angle) * rx * ring * 1.05,
             y: cy + Math.sin(angle) * ry * ring * 1.05,
             radius: due ? 7.5 : 5.5,
@@ -176,7 +176,7 @@
 
     function rgba(hex, alpha) {
       const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || '');
-      if (!m) return 'rgba(73, 239, 208, ' + alpha + ')';
+      if (!m) return 'rgba(56, 189, 248, ' + alpha + ')';
       return 'rgba(' + parseInt(m[1], 16) + ', ' + parseInt(m[2], 16) + ', ' + parseInt(m[3], 16) + ', ' + alpha + ')';
     }
 
@@ -316,7 +316,7 @@
           if (node.due) {
             const pulse = isAnimated ? ((t * 1.4 + node.phase) % 1) : 0.5;
             ctx.globalAlpha = (1 - pulse) * 0.65;
-            ctx.strokeStyle = '#ffc673';
+            ctx.strokeStyle = '#fbbf24';
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.arc(nx, ny, node.radius + pulse * 14, 0, Math.PI * 2);

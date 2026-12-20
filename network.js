@@ -3,7 +3,7 @@
   'use strict';
 
   const GROUPS = ['Recruiting', 'AI & data', 'Engineering', 'Product', 'Leadership', 'Research', 'Other'];
-  const COLORS = ['#49efd0', '#68aeff', '#38d9a9', '#f78fb3', '#b09aff', '#ffc673', '#94a9c3'];
+  const COLORS = ['#38bdf8', '#818cf8', '#22d3ee', '#f472b6', '#c084fc', '#fbbf24', '#94a3b8'];
   const PATTERNS = [
     /recruit|staffing|talent acquisition|bench sales|sourcer/i,
     /\b(ai|ml|llm|nlp|data|genai)\b|machine learning|analytics/i,
@@ -388,7 +388,7 @@
     }
   }
 
-  function buildDiagnosticBundle({ mode, rows = [], contacts = [], reviews = [], events = [], opt = false, theme = 'mint' } = {}) {
+  function buildDiagnosticBundle({ mode, rows = [], contacts = [], reviews = [], events = [], opt = false, theme = 'cyan' } = {}) {
     const counts = {};
     for (const ev of events) {
       const label = String(ev?.action || 'Unknown').slice(0, 60);

@@ -9,7 +9,7 @@ Explore a LinkedIn export, preserve contact details when a newer export has fewe
 ## Key features
 
 - **Interactive Network Constellation**: Switch between **Clusters**, **Companies**, and **Outreach** radar modes on an interactive canvas with live hover telemetry and motion pause/play controls.
-- **Command Palette (`⌘K` / `Ctrl+K`) & Fast Search (`/`)**: Jump across views, run actions, switch HUD spectrum themes (`Mint`, `Violet`, `Amber`), or find contacts instantly.
+- **Command Palette (`⌘K` / `Ctrl+K`) & Fast Search (`/`)**: Jump across views, run actions, switch HUD spectrum themes (`Arc Cyan`, `Ultraviolet`, `Solar Amber`), or find contacts instantly.
 - **Smart Local Intake & Column Mapping**: Drag-and-drop LinkedIn `.zip` archives, `.csv` exports (with an interactive column mapper for custom spreadsheets), `.vcf` vCards, `.ics` calendar invites, multi-file batches, pasted contact blocks, or scan a dedicated local folder incrementally via SHA-256 fingerprints (`showDirectoryPicker` in supported browsers).
 - **Non-Destructive Merge & Role History**: Matching LinkedIn URLs fill empty fields without overwriting existing titles, companies, notes, or reminders; approved profile updates preserve prior titles/companies in a per-contact timeline.
 - **People Directory & Signal Scoring**: Compute local relationship signal scores (0–100), pin VIP contacts, attach custom tags and private notes, and run bulk actions (`Add tag`, `Queue to Outreach`, `Export selected CSV`).
